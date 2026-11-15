@@ -1,0 +1,19 @@
+{
+  "pages": [
+    { "path": "pages/index/index", "style": { "navigationBarTitleText": "澜庭 · 岁时雅集" } },
+    { "path": "pages/booking/index", "style": { "navigationBarTitleText": "私宴与棋牌预约" } },
+    { "path": "pages/vault/index", "style": { "navigationBarTitleText": "私藏酒窖与雪茄房" } },
+    { "path": "pages/profile/index", "style": { "navigationBarTitleText": "个人中心与尊享储值" } }
+  ],
+  "tabBar": {
+    "color": "#736958",
+    "selectedColor": "#c5a059",
+    "backgroundColor": "#0c0a08",
+    "list": [
+      { "pagePath": "pages/index/index", "text": "雅集" },
+      { "pagePath": "pages/booking/index", "text": "预约" },
+      { "pagePath": "pages/vault/index", "text": "私藏" },
+      { "pagePath": "pages/profile/index", "text": "个人中心" }
+    ]
+  }
+}

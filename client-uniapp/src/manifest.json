@@ -1,0 +1,25 @@
+{
+  "name": "澜庭私密会所",
+  "appid": "__UNI__CLUB_HARMONY",
+  "description": "会员储值、私房菜棋牌预订、存酒存茶、雪茄寄养、动态码二次验证、资产转赠与挚友引荐跨端应用",
+  "versionName": "1.0.0",
+  "versionCode": "100",
+  "vueVersion": "3",
+  "h5": {
+    "title": "澜庭会所尊享版（公众号H5）",
+    "router": { "mode": "hash" }
+  },
+  "mp-weixin": {
+    "appid": "wx_replace_with_your_wechat_appid",
+    "setting": {
+      "urlCheck": false,
+      "es6": true,
+      "minified": true
+    },
+    "usingComponents": true
+  },
+  "mp-alipay": {
+    "appid": "ali_replace_with_your_alipay_appid",
+    "usingComponents": true
+  }
+}

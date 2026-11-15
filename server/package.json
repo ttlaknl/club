@@ -1,0 +1,28 @@
+{
+  "name": "club-management-server",
+  "version": "1.0.0",
+  "description": "高端私密会所管理系统 - 后端核心服务 (Node.js + TypeScript + SQLite)",
+  "main": "dist/index.js",
+  "scripts": {
+    "dev": "tsx watch --no-warnings src/index.ts",
+    "start": "node --no-warnings dist/index.js",
+    "build": "tsc",
+    "seed": "tsx --no-warnings src/db/seed.ts",
+    "test:core": "tsx --no-warnings src/tests/coreVerification.ts"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "express": "^4.21.2",
+    "jsonwebtoken": "^9.0.2",
+    "qrcode": "^1.5.4"
+  },
+  "devDependencies": {
+    "@types/cors": "^2.8.17",
+    "@types/express": "^5.0.0",
+    "@types/jsonwebtoken": "^9.0.7",
+    "@types/node": "^22.10.0",
+    "@types/qrcode": "^1.5.5",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}
