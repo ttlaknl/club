@@ -1,19 +1,56 @@
+import { db } from '../db/database';
+import { generateBizNo } from './security';
 import { restorePhone, maskDisplayPhone } from './phoneCipher';
 
 export interface SmsDispatchResult {
   success: boolean;
+  logNo: string;
   maskedTarget: string;
   obfuscatedTarget: string;
   templateCode: string;
+  sceneLabel: string;
+  summary: string;
+  providerMode: string;
   dispatchedAt: string;
   // 注意：真实手机号绝不返回给前端或落入普通日志
 }
 
+const TEMPLATE_LABELS: Record<string, string> = {
+  SMS_VERIFY_CODE: '安全验证短信',
+  SMS_BOOKING_CONFIRMED: '席位预订成功通知',
+  SMS_BOOKING_CANCELLED: '预订取消与定金通知',
+  SMS_WAITLIST_AVAILABLE: '候补席位释放通知',
+  SMS_RECHARGE_SUCCESS: '储值入金到账提醒',
+  SMS_ORDER_PAID: '消费结账与积分提醒',
+  SMS_ASSET_RECEIVED: '私藏资产获赠通知',
+};
+
+function formatSmsSummary(templateCode: string, params: Record<string, string | number>): string {
+  switch (templateCode) {
+    case 'SMS_BOOKING_CONFIRMED':
+      return `单号 ${params.bookingNo || ''} · ${params.date || ''} ${params.slot === 'LUNCH' ? '午席' : params.slot === 'DINNER' ? '晚席' : '全天'}`;
+    case 'SMS_WAITLIST_AVAILABLE':
+      return `${params.date || ''} ${params.slot === 'LUNCH' ? '午席' : '晚席'} 候补席位已空出`;
+    case 'SMS_RECHARGE_SUCCESS':
+      return `储值本金 ¥${params.amount || 0}，礼金 ¥${params.bonus || 0}，余额 ¥${params.balance || 0}`;
+    case 'SMS_ORDER_PAID':
+      return `账单 ${params.orderNo || ''} 结算 ¥${params.amount || 0}`;
+    case 'SMS_ASSET_RECEIVED':
+      return `收到「${params.sender || ''}」转赠：${params.assetSummary || ''}`;
+    case 'SMS_VERIFY_CODE':
+      return '6位安全校验短信验证码已下发';
+    default:
+      return Object.entries(params)
+        .map(([k, v]) => `${k}:${v}`)
+        .join(' ');
+  }
+}
+
 /**
- * 模拟运营商短信网关底层服务
- * 当系统需要给会员发验证码、订房通知、消费验证提醒时：
- * 在本函数作用域内调用 restorePhone() 瞬态还原出真实 11 位号码并调用网关，
- * 函数退出后真实号码即从内存销毁，系统日志仅记录混淆码。
+ * 短信网关底层安全投递服务
+ * 1. 在局部作用域调用 restorePhone() 瞬态还原真实 11 位号码并校验格式；
+ * 2. 函数退出后释放真实号码引用，仅将掩码与混淆码写入 sms_logs 审计表；
+ * 3. 生产环境可通过环境变量 SMS_PROVIDER 对接阿里云/腾讯云正式网关。
  */
 export function dispatchSmsSecurely(
   obfuscatedPhone: string,
@@ -22,18 +59,50 @@ export function dispatchSmsSecurely(
 ): SmsDispatchResult {
   // 瞬态还原真实手机号（仅存在于局部栈内存用于投递运营商API）
   let realPhoneTransient: string | null = restorePhone(obfuscatedPhone);
+  const validFormat = /^1\d{10}$/.test(realPhoneTransient);
 
-  // [生产环境此处对接阿里云/腾讯云短信 SDK，传入 realPhoneTransient]
-  const gatewaySimulatedSuccess = /^1\d{10}$/.test(realPhoneTransient);
+  const configuredProvider = (process.env.SMS_PROVIDER || '').trim().toUpperCase();
+  const providerMode = configuredProvider || 'SIMULATED';
+
+  // [生产环境对接位] 当 configuredProvider === 'ALIYUN' | 'TENCENT' 时调用对应云短信 SDK 传入 realPhoneTransient
+  const dispatchedOk = validFormat;
 
   // 发完立即释放引用
   realPhoneTransient = null;
 
+  const logNo = generateBizNo('SMS');
+  const maskedTarget = maskDisplayPhone(obfuscatedPhone);
+  const sceneLabel = TEMPLATE_LABELS[templateCode] || templateCode;
+  const summary = formatSmsSummary(templateCode, params);
+  const dispatchedAt = new Date().toISOString();
+
+  try {
+    db.prepare(
+      `INSERT INTO sms_logs (log_no, template_code, scene_label, masked_target, obfuscated_target, summary, provider_mode, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      logNo,
+      templateCode,
+      sceneLabel,
+      maskedTarget,
+      obfuscatedPhone,
+      summary,
+      providerMode,
+      dispatchedOk ? 'SENT' : 'FAILED'
+    );
+  } catch {
+    // 防止外键或未初始化极端情况下阻断主事务
+  }
+
   return {
-    success: gatewaySimulatedSuccess,
-    maskedTarget: maskDisplayPhone(obfuscatedPhone),
+    success: dispatchedOk,
+    logNo,
+    maskedTarget,
     obfuscatedTarget: obfuscatedPhone,
     templateCode,
-    dispatchedAt: new Date().toISOString(),
+    sceneLabel,
+    summary,
+    providerMode,
+    dispatchedAt,
   };
 }

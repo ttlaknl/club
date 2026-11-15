@@ -15,30 +15,48 @@ export interface ReferralRule {
 
 /**
  * 获取各业务品类对应的有效积分规则
+ * 若后台显式停用某品类或全局规则（is_active = 0），则尊重停用配置返回零比例，不再隐式回退内置默认值。
  */
 export function getRuleForCategory(category: string): ReferralRule {
   const specific = db
-    .prepare('SELECT * FROM referral_configs WHERE category_scope = ? AND is_active = 1 LIMIT 1')
+    .prepare('SELECT * FROM referral_configs WHERE category_scope = ? LIMIT 1')
     .get(category) as ReferralRule | undefined;
-  if (specific) return specific;
+  if (specific) {
+    if (specific.is_active === 1) return specific;
+    return {
+      ...specific,
+      self_ratio: 0,
+      level1_ratio: 0,
+      points_to_rmb_rate: 0,
+      max_deduct_percent: 0,
+    };
+  }
 
-  const fallback = db
-    .prepare("SELECT * FROM referral_configs WHERE category_scope = 'ALL' AND is_active = 1 LIMIT 1")
+  const allRow = db
+    .prepare("SELECT * FROM referral_configs WHERE category_scope = 'ALL' LIMIT 1")
     .get() as ReferralRule | undefined;
+  if (allRow) {
+    if (allRow.is_active === 1) return allRow;
+    return {
+      ...allRow,
+      self_ratio: 0,
+      level1_ratio: 0,
+      points_to_rmb_rate: 0,
+      max_deduct_percent: 0,
+    };
+  }
 
-  return (
-    fallback || {
-      id: 0,
-      rule_code: 'BUILTIN',
-      trigger_stage: 'ON_CONSUME',
-      category_scope: 'ALL',
-      self_ratio: 0.01,
-      level1_ratio: 0.05,
-      points_to_rmb_rate: 1.0,
-      max_deduct_percent: 1.0,
-      is_active: 1,
-    }
-  );
+  return {
+    id: 0,
+    rule_code: 'BUILTIN',
+    trigger_stage: 'ON_CONSUME',
+    category_scope: 'ALL',
+    self_ratio: 0.01,
+    level1_ratio: 0.05,
+    points_to_rmb_rate: 1.0,
+    max_deduct_percent: 1.0,
+    is_active: 1,
+  };
 }
 
 /**

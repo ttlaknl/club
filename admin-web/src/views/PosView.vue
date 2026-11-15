@@ -36,6 +36,9 @@
               <div style="margin-top: 8px; display: flex; justify-content: space-between; align-items: center">
                 <span style="font-family: var(--font-num); color: #8c6928; font-weight: 700; font-size: 15px">
                   ¥{{ p.price.toLocaleString() }}
+                  <small v-if="p.points_price > 0" style="font-size: 10px; font-weight: 500; margin-left: 4px; color: #7a6f5d">
+                    / {{ p.points_price }}分
+                  </small>
                 </span>
                 <el-button size="small" type="primary" plain>入单</el-button>
               </div>
@@ -79,31 +82,77 @@
 
           <div style="background: #181410; color: #f5efe4; padding: 12px 16px; border-radius: 4px; margin-bottom: 14px; border: 1px solid rgba(197, 160, 89, 0.35)">
             <div style="display: flex; justify-content: space-between; align-items: baseline">
-              <span style="font-size: 12px; letter-spacing: 1.5px; color: #b7a990">账单应付总额</span>
+              <span style="font-size: 12px; letter-spacing: 1.5px; color: #b7a990">
+                {{ orderMode === 'POINTS_EXCHANGE' ? '所需积分总额' : '账单原价合计' }}
+              </span>
               <span style="font-family: var(--font-num); color: var(--brass-soft); font-size: 20px; font-weight: 700">
-                ¥ {{ totalAmount.toLocaleString() }}
+                <template v-if="orderMode === 'POINTS_EXCHANGE'">{{ totalExchangePoints.toLocaleString() }} 积分</template>
+                <template v-else>¥ {{ totalAmount.toLocaleString() }}</template>
+              </span>
+            </div>
+            <div v-if="previewCalc && orderMode === 'POS_CONSUME'" style="margin-top: 6px; padding-top: 6px; border-top: 1px dashed rgba(197,160,89,0.25); font-size: 11.5px; color: #ded6c8; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 6px">
+              <span v-if="previewCalc.pointsDeductAmount > 0">积分抵 ¥{{ previewCalc.pointsDeductAmount }}</span>
+              <span v-if="previewCalc.depositAppliedAmount > 0" style="color: #82c897">定金抵 ¥{{ previewCalc.depositAppliedAmount }}</span>
+              <span style="margin-left: auto; font-weight: 700; color: var(--brass-soft)">
+                折后实付 ¥{{ previewCalc.payableAmount.toLocaleString() }}
               </span>
             </div>
           </div>
 
           <el-form label-width="105px" size="small">
-            <el-form-item label="结算账户">
+            <el-form-item label="业务模式">
+              <el-radio-group v-model="orderMode" @change="onOrderModeChange">
+                <el-radio-button value="POS_CONSUME">常规消费 / 积分抵扣</el-radio-button>
+                <el-radio-button value="POINTS_EXCHANGE" :disabled="!canPointsExchange">积分全额兑礼</el-radio-button>
+              </el-radio-group>
+            </el-form-item>
+            <el-form-item label="结算账户" v-if="orderMode === 'POS_CONSUME'">
               <el-select v-model="payChannel" style="width: 100%">
                 <el-option label="会员储值金扣款（须动态码+6位密码）" value="BALANCE" />
                 <el-option label="董事白名单挂账（须动态码+6位密码）" value="CREDIT_TAB" />
-                <el-option label="微信 / 支付宝当面付" value="WECHAT" />
+                <el-option label="微信当面付（店员确认收款）" value="WECHAT" />
+                <el-option label="支付宝当面付（店员确认收款）" value="ALIPAY" />
+                <el-option label="现金 / 银行卡POS实收" value="CASH" />
               </el-select>
             </el-form-item>
-            <el-form-item label="礼遇积分抵扣">
-              <el-input-number v-model="pointsToUse" :min="0" :step="100" />
-              <span style="margin-left: 8px; color: var(--ink-secondary)">（1 积分抵 ¥1）</span>
+            <el-form-item label="礼遇积分抵扣" v-if="orderMode === 'POS_CONSUME'">
+              <el-input-number
+                v-model="pointsToUse"
+                :min="0"
+                :step="100"
+                :disabled="pointsRule.is_active !== 1 || pointsRule.points_to_rmb_rate <= 0"
+                @change="refreshPreview"
+              />
+              <span style="margin-left: 8px; font-size: 11px; color: var(--ink-secondary)">
+                <template v-if="pointsRule.is_active === 1 && pointsRule.points_to_rmb_rate > 0">
+                  （1 积分抵 ¥{{ pointsRule.points_to_rmb_rate }} · 最高抵 {{ Math.round((pointsRule.max_deduct_percent || 0) * 100) }}%）
+                </template>
+                <template v-else>（积分抵扣已停用）</template>
+              </span>
             </el-form-item>
             <el-form-item label="60秒动态令牌">
-              <el-input
-                v-model="dynamicToken"
-                placeholder="请扫码或输入贵宾手机端出示的 MC:... 动态码"
-                clearable
-              />
+              <div style="display: flex; gap: 6px; width: 100%">
+                <el-input
+                  v-model="dynamicToken"
+                  placeholder="扫描贵宾手机出示的 MC:... 动态码"
+                  clearable
+                  @keyup.enter="inspectPosMember"
+                />
+                <el-button @click="inspectPosMember">识码</el-button>
+              </div>
+              <div v-if="inspectedMember" style="font-size: 11px; color: #4f7842; margin-top: 4px">
+                已识别：{{ inspectedMember.name }}（余额 ¥{{ inspectedMember.totalBalance.toLocaleString() }} · 积分 {{ inspectedMember.pointsBalance.toLocaleString() }}）
+              </div>
+            </el-form-item>
+            <el-form-item label="核销关联预订" v-if="inspectedMember?.confirmedBookings?.length && orderMode === 'POS_CONSUME'">
+              <el-select v-model="selectedBookingId" clearable style="width: 100%" placeholder="可选：关联预订并自动抵扣冻结定金" @change="refreshPreview">
+                <el-option
+                  v-for="b in inspectedMember.confirmedBookings"
+                  :key="b.id"
+                  :label="`${b.booking_date} ${b.time_slot === 'LUNCH' ? '午席' : '晚席'} · ${b.venue_name}${b.deposit_status === 'FROZEN' ? ` (可抵定金¥${b.deposit_amount})` : ''}`"
+                  :value="b.id"
+                />
+              </el-select>
             </el-form-item>
             <el-form-item label="二次核验方式">
               <el-radio-group v-model="verifyMode">
@@ -197,11 +246,16 @@ import { api } from '../api';
 
 const products = ref<any[]>([]);
 const orders = ref<any[]>([]);
+const pointsRule = ref<any>({ points_to_rmb_rate: 1, max_deduct_percent: 1, is_active: 1 });
 const activeCat = ref('ALL');
 const cart = ref<any[]>([]);
+const orderMode = ref<'POS_CONSUME' | 'POINTS_EXCHANGE'>('POS_CONSUME');
 const payChannel = ref('BALANCE');
 const pointsToUse = ref(0);
 const dynamicToken = ref('');
+const inspectedMember = ref<any>(null);
+const selectedBookingId = ref<number | undefined>(undefined);
+const previewCalc = ref<any>(null);
 const verifyMode = ref<'MOBILE_POPUP' | 'POS_KEYPAD'>('MOBILE_POPUP');
 const keypadPwd = ref('');
 
@@ -217,6 +271,22 @@ const totalAmount = computed(() =>
   cart.value.reduce((sum, item) => sum + item.price * item.quantity, 0)
 );
 
+const canPointsExchange = computed(
+  () => cart.value.length > 0 && cart.value.every((item) => item.pointsPrice > 0)
+);
+
+const totalExchangePoints = computed(() =>
+  cart.value.reduce((sum, item) => sum + (item.pointsPrice || 0) * item.quantity, 0)
+);
+
+function onOrderModeChange() {
+  if (orderMode.value === 'POINTS_EXCHANGE') {
+    pointsToUse.value = 0;
+    selectedBookingId.value = undefined;
+  }
+  refreshPreview();
+}
+
 function addToCart(p: any) {
   const existing = cart.value.find((c) => c.productId === p.id);
   if (existing) {
@@ -226,17 +296,63 @@ function addToCart(p: any) {
       productId: p.id,
       name: p.name,
       price: p.price,
+      pointsPrice: p.points_price || 0,
       quantity: 1,
       supportCustody: p.support_custody === 1,
       consumeMode: p.support_custody === 1 ? 'INTO_CUSTODY' : 'IN_STORE',
     });
   }
+  if (orderMode.value === 'POINTS_EXCHANGE' && !canPointsExchange.value) {
+    orderMode.value = 'POS_CONSUME';
+  }
+  refreshPreview();
+}
+
+async function inspectPosMember() {
+  if (!dynamicToken.value.trim()) return;
+  try {
+    inspectedMember.value = await api.inspectMemberCode({ dynamicToken: dynamicToken.value.trim() });
+    selectedBookingId.value = undefined;
+    await refreshPreview();
+  } catch (e: any) {
+    inspectedMember.value = null;
+    previewCalc.value = null;
+    ElMessage.error(e.message);
+  }
+}
+
+async function refreshPreview() {
+  if (!inspectedMember.value?.memberId || !cart.value.length) {
+    previewCalc.value = null;
+    return;
+  }
+  try {
+    previewCalc.value = await api.previewOrder({
+      memberId: inspectedMember.value.memberId,
+      bookingId: selectedBookingId.value,
+      orderType: orderMode.value,
+      payChannel: orderMode.value === 'POINTS_EXCHANGE' ? 'POINTS' : payChannel.value,
+      pointsToUse: orderMode.value === 'POS_CONSUME' ? pointsToUse.value : 0,
+      items: cart.value.map((c) => ({
+        productId: c.productId,
+        quantity: c.quantity,
+        consumeMode: c.consumeMode,
+      })),
+    });
+  } catch {
+    previewCalc.value = null;
+  }
 }
 
 async function loadAll() {
-  const [prods, ords] = await Promise.all([api.getProducts(), api.getOrders()]);
+  const [prods, ords, rule] = await Promise.all([
+    api.getProducts(),
+    api.getOrders(),
+    api.getPointsRule('ALL'),
+  ]);
   products.value = prods as any;
   orders.value = ords as any;
+  pointsRule.value = rule || pointsRule.value;
 }
 
 async function submitScanBilling() {
@@ -250,9 +366,10 @@ async function submitScanBilling() {
       verifyMode: verifyMode.value,
       payPassword: keypadPwd.value,
       orderPayload: {
-        orderType: 'POS_CONSUME',
-        payChannel: payChannel.value,
-        pointsToUse: pointsToUse.value,
+        bookingId: orderMode.value === 'POS_CONSUME' ? selectedBookingId.value : undefined,
+        orderType: orderMode.value,
+        payChannel: orderMode.value === 'POINTS_EXCHANGE' ? 'POINTS' : payChannel.value,
+        pointsToUse: orderMode.value === 'POS_CONSUME' ? pointsToUse.value : 0,
         items: cart.value.map((c) => ({
           productId: c.productId,
           quantity: c.quantity,
@@ -262,7 +379,11 @@ async function submitScanBilling() {
     });
 
     if (res.status === 'PAID') {
-      ElMessage.success(`结账成功！单号 ${res.order.order_no}，一级引荐人获赠 ${res.pointsAwarded.level1Points} 积分`);
+      const bonusMsg = res.campaignReward?.bonusPoints ? `，满赠活动加赠 ${res.campaignReward.bonusPoints} 积分` : '';
+      const depMsg = res.depositAppliedAmount > 0 ? `，已抵用预定金 ¥${res.depositAppliedAmount}` : '';
+      ElMessage.success(
+        `结账成功！单号 ${res.order.order_no}，一级引荐人获赠 ${res.pointsAwarded.level1Points} 积分${depMsg}${bonusMsg}`
+      );
       resetPos();
       await loadAll();
     } else if (res.status === 'AWAITING_MEMBER_PASSWORD') {
@@ -298,7 +419,11 @@ function startPolling(verifId: number) {
 
 function resetPos() {
   cart.value = [];
+  orderMode.value = 'POS_CONSUME';
   dynamicToken.value = '';
+  inspectedMember.value = null;
+  selectedBookingId.value = undefined;
+  previewCalc.value = null;
   keypadPwd.value = '';
   pointsToUse.value = 0;
 }

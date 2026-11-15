@@ -3,7 +3,7 @@ import { Router } from 'express';
 import { db, withTransaction } from '../db/database';
 import { hashRealPhone, isValidPhone, obfuscatePhone, restorePhone } from '../utils/phoneCipher';
 import { generateBizNo, hashPayPassword, signAuthToken } from '../utils/security';
-import { rechargeMember, settleMemberCreditTab } from '../services/orderService';
+import { grantNewMemberCampaignReward, rechargeMember, settleMemberCreditTab } from '../services/orderService';
 import { getAdminFullReferralTree } from '../services/referralService';
 import { generateBossDailyBriefing, getDashboardSummary } from '../services/reportService';
 import { sanitizeMemberForClient } from './memberRoutes';
@@ -207,7 +207,9 @@ adminRouter.post('/members', requireStaffPermission('members', 'pos', 'mobile_po
           JSON.stringify(tags || [])
         );
 
-      return db.prepare('SELECT * FROM members WHERE id = ?').get(info.lastInsertRowid);
+      const newId = Number(info.lastInsertRowid);
+      grantNewMemberCampaignReward(newId, req.authUser?.name || '开户入会礼');
+      return db.prepare('SELECT * FROM members WHERE id = ?').get(newId);
     });
 
     res.json(sanitizeMemberForClient(created));
@@ -713,16 +715,22 @@ adminRouter.delete('/campaigns/:id', requireStaffPermission('campaigns', 'settin
  */
 adminRouter.get('/inventory/overview', requireStaffPermission('inventory', 'custody', 'settings'), (_req, res) => {
   const products = db
-    .prepare("SELECT * FROM products WHERE status = 'ACTIVE' ORDER BY category ASC, id ASC")
+    .prepare('SELECT * FROM products ORDER BY status ASC, category ASC, id ASC')
     .all() as any[];
 
   const enrichedProducts = products.map((p) => ({
     ...p,
-    isLowStock: p.category !== 'DINING' && p.category !== 'MAHJONG' && p.stock_qty <= (p.min_safety_stock || 10),
+    isLowStock:
+      p.status === 'ACTIVE' &&
+      p.category !== 'DINING' &&
+      p.category !== 'MAHJONG' &&
+      p.stock_qty <= (p.min_safety_stock || 10),
     stockValue: Number(((p.cost_price || p.price * 0.55) * p.stock_qty).toFixed(2)),
   }));
 
-  const physicalProducts = enrichedProducts.filter((p) => p.category !== 'DINING' && p.category !== 'MAHJONG');
+  const physicalProducts = enrichedProducts.filter(
+    (p) => p.status === 'ACTIVE' && p.category !== 'DINING' && p.category !== 'MAHJONG'
+  );
   const totalValuation = physicalProducts.reduce((sum, p) => sum + p.stockValue, 0);
   const lowStockCount = physicalProducts.filter((p) => p.isLowStock).length;
 

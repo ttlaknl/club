@@ -222,6 +222,8 @@ export function seedDatabase(forceReset = false): void {
   withTransaction(() => {
     if (forceReset) {
       const tables = [
+        'system_notifications',
+        'sms_logs',
         'stocktake_items',
         'stocktakes',
         'inventory_logs',

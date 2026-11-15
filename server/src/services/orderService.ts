@@ -27,7 +27,151 @@ export interface CreateOrderPayload {
 }
 
 /**
- * 会员储值充值（自动匹配或指定营销活动：赠送礼金、赠送积分、赠送实物礼品入库）
+ * 统一活动奖励派发引擎（赠送礼金、赠送积分、赠送实物礼品出库并自动转私藏窖藏/雪茄柜）
+ */
+function dispatchCampaignAssets(params: {
+  memberId: number;
+  campaign: any;
+  baseAmount: number;
+  walletType?: 'RECHARGE' | 'CONSUME' | 'ADJUST';
+  writeWalletForBonusOnly?: boolean;
+  operatorName: string;
+  remarkPrefix: string;
+}) {
+  const { memberId, campaign, baseAmount, writeWalletForBonusOnly, operatorName, remarkPrefix } = params;
+  if (!campaign) {
+    return { bonusCash: 0, bonusPoints: 0, giftSummary: '', campaignTitle: '' };
+  }
+
+  const member = db.prepare('SELECT * FROM members WHERE id = ?').get(memberId) as any;
+  if (!member) throw new Error('会员不存在');
+
+  const bonusCash = Number(campaign.bonus_cash || 0);
+  const bonusPoints = Number(campaign.bonus_points || 0);
+
+  if (writeWalletForBonusOnly && bonusCash > 0) {
+    const newBonus = Number((member.balance_bonus + bonusCash).toFixed(2));
+    const totalAfter = Number((member.balance_principal + newBonus).toFixed(2));
+    db.prepare('UPDATE members SET balance_bonus = ? WHERE id = ?').run(newBonus, member.id);
+    db.prepare(
+      `INSERT INTO wallet_logs (member_id, type, principal_change, bonus_change, balance_after, payment_channel, operator_name, remark)
+       VALUES (?, 'ADJUST', 0, ?, ?, 'SYSTEM', ?, ?)`
+    ).run(member.id, bonusCash, totalAfter, operatorName, `${remarkPrefix}「${campaign.title}」赠送礼金 ¥${bonusCash}`);
+  }
+
+  if (writeWalletForBonusOnly && bonusPoints > 0) {
+    const latest = db.prepare('SELECT points_balance, points_total_earned FROM members WHERE id = ?').get(member.id) as any;
+    const nextPts = Number(latest.points_balance) + bonusPoints;
+    const nextTotalPts = Number(latest.points_total_earned) + bonusPoints;
+    db.prepare('UPDATE members SET points_balance = ?, points_total_earned = ? WHERE id = ?').run(
+      nextPts,
+      nextTotalPts,
+      member.id
+    );
+    db.prepare(
+      `INSERT INTO points_logs (member_id, source_member_id, referral_level, type, points_change, points_after, base_amount, ratio_applied, remark)
+       VALUES (?, ?, 0, 'EARN_RECHARGE', ?, ?, ?, 0, ?)`
+    ).run(
+      member.id,
+      member.id,
+      bonusPoints,
+      nextPts,
+      baseAmount,
+      `${remarkPrefix}「${campaign.title}」获赠礼遇积分`
+    );
+  }
+
+  let giftSummary = '';
+  if (campaign.gift_qty > 0 && campaign.gift_name) {
+    giftSummary = `赠礼「${campaign.gift_name} × ${campaign.gift_qty}」`;
+    if (campaign.gift_product_id) {
+      const prod = db.prepare('SELECT * FROM products WHERE id = ?').get(campaign.gift_product_id) as any;
+      if (prod) {
+        const beforeStock = prod.stock_qty;
+        const afterStock = Math.max(0, beforeStock - campaign.gift_qty);
+        db.prepare('UPDATE products SET stock_qty = ? WHERE id = ?').run(afterStock, prod.id);
+        db.prepare(
+          `INSERT INTO inventory_logs (log_no, product_id, product_name, change_type, change_qty, stock_before, stock_after, unit_cost, remark, operator_name)
+           VALUES (?, ?, ?, 'GIFT_OUT', ?, ?, ?, ?, ?, ?)`
+        ).run(
+          generateBizNo('INV'),
+          prod.id,
+          prod.name,
+          -campaign.gift_qty,
+          beforeStock,
+          afterStock,
+          prod.cost_price || 0,
+          `${remarkPrefix}「${campaign.title}」赠品出库`,
+          operatorName
+        );
+
+        const futureExp = new Date(Date.now() + 365 * 86400000).toISOString().slice(0, 10);
+        if (prod.category === 'TEA' || prod.category === 'WINE') {
+          db.prepare(
+            `INSERT INTO custody_items (custody_no, member_id, item_type, item_name, vintage_spec, cabinet_location, initial_qty, remaining_qty, unit, expire_date)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          ).run(
+            generateBizNo(prod.category === 'WINE' ? 'WJ' : 'TC').slice(0, 14),
+            member.id,
+            prod.category,
+            prod.name,
+            prod.vintage_or_origin || '活动礼赠',
+            prod.category === 'WINE' ? '酒窖VIP礼赠区' : '恒温茶仓礼赠区',
+            campaign.gift_qty,
+            campaign.gift_qty,
+            prod.unit,
+            futureExp
+          );
+        } else if (prod.category === 'CIGAR') {
+          db.prepare(
+            `INSERT INTO cigar_custodies (custody_no, member_id, cigar_name, brand, vitola_spec, humidor_code, slot_no, initial_count, remaining_count, checkin_date, expire_date, care_status)
+             VALUES (?, ?, ?, '古巴甄选', ?, '1号西班牙雪松恒温柜', 'VIP-礼赠', ?, ?, date('now','localtime'), ?, 'READY')`
+          ).run(
+            generateBizNo('CG').slice(0, 14),
+            member.id,
+            prod.name,
+            prod.vintage_or_origin || '活动礼赠',
+            campaign.gift_qty,
+            campaign.gift_qty,
+            futureExp
+          );
+        }
+      }
+    }
+  }
+
+  return {
+    bonusCash,
+    bonusPoints,
+    giftSummary,
+    campaignTitle: campaign.title || '',
+  };
+}
+
+/**
+ * 新贵宾开户自动匹配「新客入会礼 (NEW_MEMBER)」营销活动派发奖励
+ */
+export function grantNewMemberCampaignReward(memberId: number, operatorName = '系统入会礼') {
+  const newMemberCampaign = db
+    .prepare(
+      `SELECT * FROM campaigns
+       WHERE campaign_type = 'NEW_MEMBER' AND is_active = 1
+       ORDER BY id DESC LIMIT 1`
+    )
+    .get() as any;
+  if (!newMemberCampaign) return null;
+  return dispatchCampaignAssets({
+    memberId,
+    campaign: newMemberCampaign,
+    baseAmount: 0,
+    writeWalletForBonusOnly: true,
+    operatorName,
+    remarkPrefix: '新贵宾入会礼',
+  });
+}
+
+/**
+ * 会员储值充值（自动匹配或指定营销活动：严格校验阈值，赠送礼金、赠送积分、赠送实物礼品入库）
  */
 export function rechargeMember(input: {
   memberId: number;
@@ -44,13 +188,17 @@ export function rechargeMember(input: {
     const member = db.prepare('SELECT * FROM members WHERE id = ?').get(input.memberId) as any;
     if (!member) throw new Error('会员不存在');
 
-    // 查找匹配的营销活动
+    // 查找并校验匹配的储值营销活动（若指定 campaignId 必须满足 threshold_amount <= principalAmount）
     let matchedCampaign: any = null;
     if (input.campaignId) {
-      matchedCampaign = db
-        .prepare('SELECT * FROM campaigns WHERE id = ? AND is_active = 1')
-        .get(Number(input.campaignId));
-    } else {
+      const target = db
+        .prepare("SELECT * FROM campaigns WHERE id = ? AND is_active = 1 AND campaign_type = 'RECHARGE_PROMO'")
+        .get(Number(input.campaignId)) as any;
+      if (target && Number(target.threshold_amount) <= input.principalAmount) {
+        matchedCampaign = target;
+      }
+    }
+    if (!matchedCampaign) {
       matchedCampaign = db
         .prepare(
           `SELECT * FROM campaigns
@@ -62,20 +210,20 @@ export function rechargeMember(input: {
 
     const bonus =
       input.bonusAmount !== undefined
-        ? Number(input.bonusAmount)
+        ? Math.max(0, Number(input.bonusAmount))
         : matchedCampaign
         ? Number(matchedCampaign.bonus_cash || 0)
         : 0;
     const rewardPoints =
       input.bonusPoints !== undefined
-        ? Number(input.bonusPoints)
+        ? Math.max(0, Number(input.bonusPoints))
         : matchedCampaign
         ? Number(matchedCampaign.bonus_points || 0)
         : 0;
 
-    const newPrincipal = member.balance_principal + input.principalAmount;
-    const newBonus = member.balance_bonus + bonus;
-    const totalAfter = newPrincipal + newBonus;
+    const newPrincipal = Number((member.balance_principal + input.principalAmount).toFixed(2));
+    const newBonus = Number((member.balance_bonus + bonus).toFixed(2));
+    const totalAfter = Number((newPrincipal + newBonus).toFixed(2));
     const newPoints = member.points_balance + rewardPoints;
     const newTotalPts = member.points_total_earned + rewardPoints;
 
@@ -83,73 +231,21 @@ export function rechargeMember(input: {
       'UPDATE members SET balance_principal = ?, balance_bonus = ?, points_balance = ?, points_total_earned = ? WHERE id = ?'
     ).run(newPrincipal, newBonus, newPoints, newTotalPts, member.id);
 
-    let giftSummary = '';
-    if (matchedCampaign && matchedCampaign.gift_qty > 0 && matchedCampaign.gift_name) {
-      giftSummary = `，赠礼「${matchedCampaign.gift_name} × ${matchedCampaign.gift_qty}」`;
-      if (matchedCampaign.gift_product_id) {
-        const prod = db
-          .prepare('SELECT * FROM products WHERE id = ?')
-          .get(matchedCampaign.gift_product_id) as any;
-        if (prod) {
-          const beforeStock = prod.stock_qty;
-          const afterStock = Math.max(0, beforeStock - matchedCampaign.gift_qty);
-          db.prepare('UPDATE products SET stock_qty = ? WHERE id = ?').run(afterStock, prod.id);
-          db.prepare(
-            `INSERT INTO inventory_logs (log_no, product_id, product_name, change_type, change_qty, stock_before, stock_after, unit_cost, remark, operator_name)
-             VALUES (?, ?, ?, 'GIFT_OUT', ?, ?, ?, ?, ?, ?)`
-          ).run(
-            generateBizNo('INV'),
-            prod.id,
-            prod.name,
-            -matchedCampaign.gift_qty,
-            beforeStock,
-            afterStock,
-            prod.cost_price || 0,
-            `储值活动「${matchedCampaign.title}」赠品出库`,
-            input.operatorName || '系统活动派发'
-          );
-
-          // 若赠品为茶/酒/雪茄，自动转入会员私藏窖藏或雪茄柜
-          const futureExp = new Date(Date.now() + 365 * 86400000).toISOString().slice(0, 10);
-          if (prod.category === 'TEA' || prod.category === 'WINE') {
-            db.prepare(
-              `INSERT INTO custody_items (custody_no, member_id, item_type, item_name, vintage_spec, cabinet_location, initial_qty, remaining_qty, unit, expire_date)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-            ).run(
-              generateBizNo(prod.category === 'WINE' ? 'WJ' : 'TC').slice(0, 14),
-              member.id,
-              prod.category,
-              prod.name,
-              prod.vintage_or_origin || '活动礼赠',
-              prod.category === 'WINE' ? '酒窖VIP礼赠区' : '恒温茶仓礼赠区',
-              matchedCampaign.gift_qty,
-              matchedCampaign.gift_qty,
-              prod.unit,
-              futureExp
-            );
-          } else if (prod.category === 'CIGAR') {
-            db.prepare(
-              `INSERT INTO cigar_custodies (custody_no, member_id, cigar_name, brand, vitola_spec, humidor_code, slot_no, initial_count, remaining_count, checkin_date, expire_date, care_status)
-               VALUES (?, ?, ?, '古巴甄选', ?, '1号西班牙雪松恒温柜', 'VIP-礼赠', ?, ?, date('now','localtime'), ?, 'READY')`
-            ).run(
-              generateBizNo('CG').slice(0, 14),
-              member.id,
-              prod.name,
-              prod.vintage_or_origin || '活动礼赠',
-              matchedCampaign.gift_qty,
-              matchedCampaign.gift_qty,
-              futureExp
-            );
-          }
-        }
-      }
-    }
+    const giftDispatch = dispatchCampaignAssets({
+      memberId: member.id,
+      campaign: matchedCampaign,
+      baseAmount: input.principalAmount,
+      writeWalletForBonusOnly: false,
+      operatorName: input.operatorName || '系统活动派发',
+      remarkPrefix: '储值活动',
+    });
+    const giftSummaryText = giftDispatch.giftSummary ? `，${giftDispatch.giftSummary}` : '';
 
     const fullRemark =
       input.remark ||
       `储值本金 ¥${input.principalAmount.toLocaleString()}${bonus > 0 ? `，赠礼金 ¥${bonus.toLocaleString()}` : ''}${
         rewardPoints > 0 ? `，赠积分 ${rewardPoints}` : ''
-      }${giftSummary}`;
+      }${giftSummaryText}`;
 
     db.prepare(
       `INSERT INTO wallet_logs (member_id, type, principal_change, bonus_change, balance_after, payment_channel, operator_name, remark)
@@ -191,7 +287,7 @@ export function rechargeMember(input: {
       totalBalance: totalAfter,
       pointsBalance: newPoints,
       rewardPoints,
-      giftSummary: giftSummary ? giftSummary.slice(1) : '',
+      giftSummary: giftDispatch.giftSummary,
       campaignTitle: matchedCampaign?.title || '',
       smsNotice: sms,
     };
@@ -393,29 +489,37 @@ export function cancelPendingVerification(verificationId: number, memberId: numb
 }
 
 /**
- * 订单试算预览
+ * 订单试算预览（含商品上架校验、积分兑换/抵扣、关联预订已冻结定金抵扣）
  */
 export function previewOrderCalculation(memberId: number, payload: CreateOrderPayload) {
   const member = db.prepare('SELECT * FROM members WHERE id = ?').get(memberId) as any;
   if (!member) throw new Error('会员不存在');
+  if (!Array.isArray(payload.items) || payload.items.length === 0) {
+    throw new Error('请至少选择一项消费或兑换品项');
+  }
 
   let totalAmount = 0;
   let totalPointsNeededForExchange = 0;
   const resolvedItems: any[] = [];
 
   for (const item of payload.items) {
+    const qty = Math.floor(Number(item.quantity || 0));
+    if (qty <= 0) throw new Error('商品数量必须大于0');
     const product = db.prepare('SELECT * FROM products WHERE id = ?').get(item.productId) as any;
     if (!product) throw new Error(`商品 ID=${item.productId} 不存在`);
-    if (product.stock_qty < item.quantity) {
+    if (product.status !== 'ACTIVE') throw new Error(`商品「${product.name}」已下架停售`);
+    if (product.stock_qty < qty) {
       throw new Error(`商品「${product.name}」库存不足（剩余 ${product.stock_qty}）`);
     }
-    const subtotal = product.price * item.quantity;
+    const subtotal = Number((product.price * qty).toFixed(2));
     totalAmount += subtotal;
     if (payload.orderType === 'POINTS_EXCHANGE') {
-      if (!product.points_price) throw new Error(`商品「${product.name}」不支持积分兑换`);
-      totalPointsNeededForExchange += product.points_price * item.quantity;
+      if (!product.points_price || product.points_price <= 0) {
+        throw new Error(`商品「${product.name}」未设置积分兑换分值，不支持积分兑领`);
+      }
+      totalPointsNeededForExchange += product.points_price * qty;
     }
-    resolvedItems.push({ product, ...item, subtotal });
+    resolvedItems.push({ product, ...item, quantity: qty, subtotal });
   }
 
   let pointsUsed = 0;
@@ -428,21 +532,58 @@ export function previewOrderCalculation(memberId: number, payload: CreateOrderPa
     pointsUsed = totalPointsNeededForExchange;
     pointsDeductAmount = totalAmount;
   } else if (payload.pointsToUse && payload.pointsToUse > 0) {
-    if (member.points_balance < payload.pointsToUse) {
+    const reqPts = Math.floor(Number(payload.pointsToUse));
+    if (member.points_balance < reqPts) {
       throw new Error(`可用积分不足，当前仅余 ${member.points_balance} 积分`);
     }
-    const rule = getRuleForCategory('ALL');
-    const maxDeductMoney = totalAmount * rule.max_deduct_percent;
-    const requestedMoney = payload.pointsToUse * rule.points_to_rmb_rate;
+    const primaryCat = resolvedItems[0]?.product?.category || 'ALL';
+    const rule = resolvedItems.every((i) => i.product.category === primaryCat)
+      ? getRuleForCategory(primaryCat)
+      : getRuleForCategory('ALL');
+
+    if (rule.is_active !== 1 || rule.points_to_rmb_rate <= 0 || rule.max_deduct_percent <= 0) {
+      throw new Error('当前积分抵现规则已停用或抵扣比例为 0');
+    }
+
+    const maxDeductMoney = Number((totalAmount * rule.max_deduct_percent).toFixed(2));
+    const requestedMoney = Number((reqPts * rule.points_to_rmb_rate).toFixed(2));
     pointsDeductAmount = Math.min(requestedMoney, maxDeductMoney, totalAmount);
-    pointsUsed = Math.ceil(pointsDeductAmount / rule.points_to_rmb_rate);
+    pointsUsed = Math.min(reqPts, Math.ceil(pointsDeductAmount / rule.points_to_rmb_rate));
   }
 
-  const payableAmount = Math.max(0, Number((totalAmount - pointsDeductAmount).toFixed(2)));
+  const afterPointsAmount = Math.max(0, Number((totalAmount - pointsDeductAmount).toFixed(2)));
+
+  // 检查关联预订的已冻结定金：若为本人有效预订且定金处于 FROZEN 状态，则自动抵扣餐费，绝不重复扣款
+  let linkedBooking: any = null;
+  let depositAppliedAmount = 0;
+  let depositRefundAmount = 0;
+  if (payload.bookingId) {
+    linkedBooking = db.prepare('SELECT * FROM bookings WHERE id = ?').get(Number(payload.bookingId)) as any;
+    if (!linkedBooking) throw new Error('关联的预订记录不存在');
+    if (linkedBooking.member_id !== member.id) {
+      throw new Error('仅限核销当前消费贵宾本人的预订记录');
+    }
+    if (linkedBooking.status === 'CANCELLED') {
+      throw new Error('该预订已取消，不可关联结账');
+    }
+    if (
+      payload.orderType !== 'POINTS_EXCHANGE' &&
+      linkedBooking.deposit_status === 'FROZEN' &&
+      linkedBooking.deposit_amount > 0
+    ) {
+      depositAppliedAmount = Math.min(Number(linkedBooking.deposit_amount), afterPointsAmount);
+      depositRefundAmount = Math.max(0, Number((Number(linkedBooking.deposit_amount) - depositAppliedAmount).toFixed(2)));
+    }
+  }
+
+  const payableAmount = Math.max(0, Number((afterPointsAmount - depositAppliedAmount).toFixed(2)));
 
   return {
     member,
     resolvedItems,
+    linkedBooking,
+    depositAppliedAmount: Number(depositAppliedAmount.toFixed(2)),
+    depositRefundAmount: Number(depositRefundAmount.toFixed(2)),
     totalAmount: Number(totalAmount.toFixed(2)),
     pointsUsed,
     pointsDeductAmount: Number(pointsDeductAmount.toFixed(2)),
@@ -452,7 +593,7 @@ export function previewOrderCalculation(memberId: number, payload: CreateOrderPa
 
 /**
  * 核心结账与多资产入库事务引擎
- * （支持：直接积分商城兑换、微信/支付宝支付、储值扣款、白名单签单挂账、自动生成存酒/存茶/雪茄寄养、触发一级推荐积分）
+ * （支持：直接积分商城兑换、微信/支付宝支付、储值扣款、白名单签单挂账、关联预订定金核销、消费满赠活动、自动生成存酒/存茶/雪茄寄养、触发一级推荐积分）
  */
 export function executeOrderSettlement(
   memberId: number,
@@ -460,7 +601,17 @@ export function executeOrderSettlement(
   verificationId?: number
 ) {
   const calc = previewOrderCalculation(memberId, payload);
-  const { member, resolvedItems, totalAmount, pointsUsed, pointsDeductAmount, payableAmount } = calc;
+  const {
+    member,
+    resolvedItems,
+    linkedBooking,
+    depositAppliedAmount,
+    depositRefundAmount,
+    totalAmount,
+    pointsUsed,
+    pointsDeductAmount,
+    payableAmount,
+  } = calc;
 
   let balancePaid = 0;
   let cashPaid = 0;
@@ -474,18 +625,36 @@ export function executeOrderSettlement(
     db.prepare('UPDATE members SET points_balance = ? WHERE id = ?').run(currentPoints, member.id);
   }
 
-  // 2. 处理应付金额结算
+  // 2. 若关联预订有剩余定金高于账单金额，退回多余本金至储值账户
+  let currentPrincipal = Number(member.balance_principal);
+  const currentBonus = Number(member.balance_bonus);
+  if (depositRefundAmount > 0) {
+    currentPrincipal = Number((currentPrincipal + depositRefundAmount).toFixed(2));
+    db.prepare('UPDATE members SET balance_principal = ? WHERE id = ?').run(currentPrincipal, member.id);
+    db.prepare(
+      `INSERT INTO wallet_logs (member_id, type, principal_change, bonus_change, balance_after, payment_channel, operator_name, remark)
+       VALUES (?, 'DEPOSIT_UNFREEZE', ?, 0, ?, 'BALANCE', ?, ?)`
+    ).run(
+      member.id,
+      depositRefundAmount,
+      currentPrincipal + currentBonus,
+      payload.operatorName || 'POS收银台',
+      `预订 ${linkedBooking.booking_no} 结账定金余款退回本金`
+    );
+  }
+
+  // 3. 处理应付金额结算（已扣减积分抵扣与预约定金）
   if (payableAmount > 0) {
     if (payload.payChannel === 'BALANCE') {
-      const totalAvail = member.balance_principal + member.balance_bonus;
+      const totalAvail = currentPrincipal + currentBonus;
       if (totalAvail < payableAmount) {
         throw new Error(`会员储值余额不足（可用 ¥${totalAvail.toFixed(2)}，应付 ¥${payableAmount.toFixed(2)}）`);
       }
-      // 优先扣除本金，再扣赠送金（也可按比例，这里清晰扣除并落流水）
-      const principalDeduction = Math.min(member.balance_principal, payableAmount);
+      // 优先扣除本金，再扣赠送金
+      const principalDeduction = Math.min(currentPrincipal, payableAmount);
       const bonusDeduction = Number((payableAmount - principalDeduction).toFixed(2));
-      const newPrincipal = Number((member.balance_principal - principalDeduction).toFixed(2));
-      const newBonus = Number((member.balance_bonus - bonusDeduction).toFixed(2));
+      const newPrincipal = Number((currentPrincipal - principalDeduction).toFixed(2));
+      const newBonus = Number((currentBonus - bonusDeduction).toFixed(2));
 
       db.prepare('UPDATE members SET balance_principal = ?, balance_bonus = ? WHERE id = ?').run(
         newPrincipal,
@@ -503,7 +672,7 @@ export function executeOrderSettlement(
         -bonusDeduction,
         newPrincipal + newBonus,
         payload.operatorName || 'POS收银台',
-        `消费扣款（本金¥${principalDeduction} + 赠金¥${bonusDeduction}）`
+        `消费扣款（本金¥${principalDeduction} + 赠金¥${bonusDeduction}${depositAppliedAmount > 0 ? `，已抵预定金¥${depositAppliedAmount}` : ''}）`
       );
     } else if (payload.payChannel === 'CREDIT_TAB') {
       const availCredit = member.credit_limit - member.credit_used;
@@ -521,7 +690,13 @@ export function executeOrderSettlement(
     }
   }
 
-  // 3. 创建订单主记录（保存下单时的一级推荐人快照）
+  const orderRemarkParts = [payload.remark || ''];
+  if (depositAppliedAmount > 0 && linkedBooking) {
+    orderRemarkParts.push(`已核销预订 ${linkedBooking.booking_no} 冻结定金 ¥${depositAppliedAmount}`);
+  }
+  const finalRemark = orderRemarkParts.filter(Boolean).join('；');
+
+  // 4. 创建订单主记录（保存下单时的一级推荐人快照）
   const orderNo = generateBizNo('ORD');
   const orderInsert = db
     .prepare(
@@ -547,7 +722,7 @@ export function executeOrderSettlement(
       payload.payChannel,
       payStatus,
       payload.operatorName || '管家POS',
-      payload.remark || ''
+      finalRemark
     );
   const orderId = Number(orderInsert.lastInsertRowid);
 
@@ -704,7 +879,30 @@ export function executeOrderSettlement(
   // 5. 触发严格一级推荐积分结算
   const pointsAwarded = awardPointsForOrder(orderId);
 
-  // 6. 发送消费到账提醒短信（底层瞬态解密发送）
+  // 6. 自动匹配「单笔消费满额礼 (CONSUME_GIFT)」营销活动并派发礼金/积分/实物赠礼
+  let campaignReward: any = null;
+  const actualSpent = Math.max(0, Number((totalAmount - pointsDeductAmount).toFixed(2)));
+  if (payload.orderType !== 'POINTS_EXCHANGE' && actualSpent > 0) {
+    const consumeCamp = db
+      .prepare(
+        `SELECT * FROM campaigns
+         WHERE campaign_type = 'CONSUME_GIFT' AND is_active = 1 AND threshold_amount <= ?
+         ORDER BY threshold_amount DESC LIMIT 1`
+      )
+      .get(actualSpent) as any;
+    if (consumeCamp) {
+      campaignReward = dispatchCampaignAssets({
+        memberId: member.id,
+        campaign: consumeCamp,
+        baseAmount: actualSpent,
+        writeWalletForBonusOnly: true,
+        operatorName: payload.operatorName || '系统满赠派发',
+        remarkPrefix: `单笔消费满额礼(${orderNo})`,
+      });
+    }
+  }
+
+  // 7. 发送消费到账提醒短信（底层瞬态解密发送）
   const smsNotice = dispatchSmsSecurely(member.phone_obfuscated, 'SMS_ORDER_PAID', {
     orderNo,
     amount: totalAmount,
@@ -712,7 +910,10 @@ export function executeOrderSettlement(
 
   return {
     order: db.prepare('SELECT * FROM orders WHERE id = ?').get(orderId),
+    depositAppliedAmount,
+    depositRefundAmount,
     pointsAwarded,
+    campaignReward,
     createdCustodies,
     createdCigars,
     smsNotice,

@@ -9,6 +9,7 @@ import {
   cancelPendingVerification,
   confirmPendingVerification,
   getMemberPendingVerifications,
+  grantNewMemberCampaignReward,
   issueMemberDynamicCode,
   rechargeMember,
 } from '../services/orderService';
@@ -171,7 +172,9 @@ memberRouter.post('/register', (req, res) => {
         )
         .run(memberNo, cleanName, obfPhone, pHash, last3, pwdObj.hash, pwdObj.salt, refId, refPath);
 
-      return db.prepare('SELECT * FROM members WHERE id = ?').get(info.lastInsertRowid);
+      const newId = Number(info.lastInsertRowid);
+      grantNewMemberCampaignReward(newId, '会员自主注册入会礼');
+      return db.prepare('SELECT * FROM members WHERE id = ?').get(newId);
     });
 
     const token = signAuthToken({ role: 'MEMBER', id: (newMember as any).id, name: cleanName });
@@ -396,7 +399,7 @@ memberRouter.post('/:id/transfer', requireMemberSelfOrStaff, (req, res) => {
 });
 
 /**
- * 会员端在线自助储值充值（支持微信支付/支付宝生活号充值及活动奖励发放）
+ * 会员端在线自助储值（严控活动赠金由服务端计算，禁止前端篡改 bonusAmount）
  */
 memberRouter.post('/:id/recharge', requireMemberSelfOrStaff, (req, res) => {
   try {
@@ -407,13 +410,15 @@ memberRouter.post('/:id/recharge', requireMemberSelfOrStaff, (req, res) => {
       return res.status(400).json({ error: '请输入有效的储值金额' });
     }
 
+    const isStaff = req.authUser?.role === 'STAFF' || req.authUser?.role === 'SUPER_ADMIN';
+
     const result = rechargeMember({
       memberId,
       principalAmount: principal,
-      bonusAmount: bonusAmount !== undefined ? Number(bonusAmount) : undefined,
+      bonusAmount: isStaff && bonusAmount !== undefined ? Number(bonusAmount) : undefined,
       campaignId: campaignId ? Number(campaignId) : undefined,
       paymentChannel: paymentChannel || 'WECHAT',
-      operatorName: '会员端自助储值',
+      operatorName: isStaff ? req.authUser?.name || '执事收银' : '会员端自助储值',
     });
 
     if (principal >= 50000 || result.balancePrincipal >= 80000) {

@@ -425,6 +425,33 @@ export function initSchema(): void {
       diff_amount REAL NOT NULL,
       reason TEXT NOT NULL DEFAULT ''
     );
+
+    -- 26. 短信网关安全投递审计日志表（仅存掩码与混淆码，绝不留存真实明文手机号）
+    CREATE TABLE IF NOT EXISTS sms_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      log_no TEXT NOT NULL UNIQUE,
+      template_code TEXT NOT NULL,
+      scene_label TEXT NOT NULL DEFAULT '',
+      masked_target TEXT NOT NULL,
+      obfuscated_target TEXT NOT NULL,
+      summary TEXT NOT NULL DEFAULT '',
+      provider_mode TEXT NOT NULL DEFAULT 'SIMULATED',
+      status TEXT NOT NULL DEFAULT 'SENT',
+      created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+    );
+
+    -- 27. 会所自动推送通知消息表（预订提醒、后厨忌口推送、候补释放通知等）
+    CREATE TABLE IF NOT EXISTS system_notifications (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      target_role TEXT NOT NULL DEFAULT 'STAFF', -- STAFF / MEMBER
+      target_member_id INTEGER,
+      category TEXT NOT NULL, -- BOOKING_CREATED / BOOKING_CANCELLED / WAITLIST_AVAILABLE
+      title TEXT NOT NULL,
+      content TEXT NOT NULL,
+      related_id INTEGER,
+      is_read INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+    );
   `);
 
   // 平滑迁移旧版带有窄 CHECK 约束的 staff_users 与 security_audit_logs 表，以及补充 products 库存预警字段

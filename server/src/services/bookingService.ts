@@ -221,6 +221,45 @@ export function createBooking(input: CreateBookingInput) {
       db.prepare('UPDATE members SET dietary_preferences = ? WHERE id = ?').run(pref, member.id);
     }
 
+    // 若该会员此前在同日同餐段有餐饮候补排队，订餐成功后自动核销为 CONVERTED
+    if (isDining) {
+      const myWaitlists = db
+        .prepare("SELECT id, time_slot FROM booking_waitlists WHERE member_id = ? AND target_date = ? AND status IN ('WAITING', 'NOTIFIED')")
+        .all(member.id, input.bookingDate) as any[];
+      for (const w of myWaitlists) {
+        if (slotsConflict(w.time_slot, input.timeSlot)) {
+          db.prepare("UPDATE booking_waitlists SET status = 'CONVERTED' WHERE id = ?").run(w.id);
+        }
+      }
+    }
+
+    const bookingId = Number(info.lastInsertRowid);
+    const slotText = input.timeSlot === 'LUNCH' ? '午席' : input.timeSlot === 'DINNER' ? '晚席' : '全天包席';
+    const serviceText =
+      input.serviceType === 'DINING_WITH_MAHJONG'
+        ? '私宴兼棋牌'
+        : input.serviceType === 'DINING_ONLY'
+        ? '仅私宴'
+        : '独立棋牌';
+    const dietarySummary =
+      isDining && ((input.dietaryTags && input.dietaryTags.length > 0) || input.dietaryNotes)
+        ? ` | 后厨忌口：${(input.dietaryTags || []).join('、')}${input.dietaryNotes ? `（${input.dietaryNotes}）` : ''}`
+        : '';
+    const prepSummary =
+      input.prePrepareItems && input.prePrepareItems.length > 0
+        ? ` | 提前备席：${input.prePrepareItems.join('、')}`
+        : '';
+
+    // 自动向会所管家与后厨工作台推送新预订消息
+    db.prepare(
+      `INSERT INTO system_notifications (target_role, category, title, content, related_id)
+       VALUES ('STAFF', 'BOOKING_CREATED', ?, ?, ?)`
+    ).run(
+      `新席位预订 ${bookingNo} · ${member.name}`,
+      `${input.bookingDate} ${slotText} · ${targetVenueId}号厅(${serviceText}) · ${input.guestCount || (isDining ? 6 : 4)}位${dietarySummary}${prepSummary}`,
+      bookingId
+    );
+
     // 底层安全还原手机号发送预订成功提醒短信
     const smsResult = dispatchSmsSecurely(member.phone_obfuscated, 'SMS_BOOKING_CONFIRMED', {
       bookingNo,
@@ -229,7 +268,7 @@ export function createBooking(input: CreateBookingInput) {
     });
 
     return {
-      booking: db.prepare('SELECT * FROM bookings WHERE id = ?').get(info.lastInsertRowid),
+      booking: db.prepare('SELECT * FROM bookings WHERE id = ?').get(bookingId),
       smsNotice: smsResult,
     };
   });
@@ -277,8 +316,17 @@ export function cancelBooking(bookingId: number, forfeitOnLateCancel = true) {
       bookingId
     );
 
-    // 检查是否有同日期同时段的候补排队会员
-    const waitlists = db
+    db.prepare(
+      `INSERT INTO system_notifications (target_role, category, title, content, related_id)
+       VALUES ('STAFF', 'BOOKING_CANCELLED', ?, ?, ?)`
+    ).run(
+      `预订取消 ${booking.booking_no}`,
+      `${booking.booking_date} ${booking.time_slot === 'LUNCH' ? '午席' : booking.time_slot === 'DINNER' ? '晚席' : '全天'} 已取消（${refundMessage}）`,
+      bookingId
+    );
+
+    // 检查是否有同日期同时段的候补排队会员（严格按 slotsConflict 匹配餐段，避免午席取消误通知晚席候补）
+    const waitlistsAll = db
       .prepare(
         `SELECT w.*, m.name as member_name, m.phone_obfuscated
          FROM booking_waitlists w
@@ -288,10 +336,30 @@ export function cancelBooking(bookingId: number, forfeitOnLateCancel = true) {
       )
       .all(booking.booking_date) as any[];
 
+    const waitlists = waitlistsAll.filter((w) => slotsConflict(w.time_slot, booking.time_slot));
+
     if (waitlists.length > 0 && booking.locks_dining) {
-      // 通知顺位第一位候补贵宾
+      // 通知顺位第一位匹配时段的候补贵宾
       const first = waitlists[0];
       db.prepare("UPDATE booking_waitlists SET status = 'NOTIFIED' WHERE id = ?").run(first.id);
+      const slotLabel = booking.time_slot === 'LUNCH' ? '午席' : booking.time_slot === 'DINNER' ? '晚席' : '全天';
+      db.prepare(
+        `INSERT INTO system_notifications (target_role, target_member_id, category, title, content, related_id)
+         VALUES ('MEMBER', ?, 'WAITLIST_AVAILABLE', ?, ?, ?)`
+      ).run(
+        first.member_id,
+        `候补席位已空出 · ${booking.booking_date} ${slotLabel}`,
+        `您排队的 ${booking.booking_date} ${slotLabel}「澜庭」壹号私宴厅已有席位释放，请尽快确认锁席。`,
+        first.id
+      );
+      db.prepare(
+        `INSERT INTO system_notifications (target_role, category, title, content, related_id)
+         VALUES ('STAFF', 'WAITLIST_AVAILABLE', ?, ?, ?)`
+      ).run(
+        `候补顺位通知 · ${first.member_name}`,
+        `${booking.booking_date} ${slotLabel} 释放席位，系统已自动短信及站内通知顺位首位「${first.member_name}」。`,
+        first.id
+      );
       dispatchSmsSecurely(first.phone_obfuscated, 'SMS_WAITLIST_AVAILABLE', {
         date: booking.booking_date,
         slot: booking.time_slot,

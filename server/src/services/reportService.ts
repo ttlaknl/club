@@ -1,15 +1,17 @@
 import { db } from '../db/database';
 import { getExpiringCustodyAlerts } from './custodyService';
 
+function formatLocalDate(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 /**
  * 会所运营驾驶舱看板数据
  */
 export function getDashboardSummary() {
   const now = new Date();
-  const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
-    now.getDate()
-  ).padStart(2, '0')}`;
-  const tomorrowStr = new Date(now.getTime() + 86400000).toISOString().slice(0, 10);
+  const todayStr = formatLocalDate(now);
+  const tomorrowStr = formatLocalDate(new Date(now.getTime() + 86400000));
 
   const memberStats = db
     .prepare(
@@ -104,9 +106,7 @@ export function getDashboardSummary() {
  * 老板移动端每日经营简报生成器（每晚推送老板微信/公众号）
  */
 export function generateBossDailyBriefing(targetDate?: string) {
-  const dateStr =
-    targetDate ||
-    new Date().toISOString().slice(0, 10);
+  const dateStr = targetDate || formatLocalDate(new Date());
 
   const todayBookings = db
     .prepare("SELECT COUNT(*) as cnt, SUM(locks_dining) as diningCnt FROM bookings WHERE booking_date = ? AND status != 'CANCELLED'")

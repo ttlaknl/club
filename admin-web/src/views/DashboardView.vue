@@ -1,5 +1,48 @@
 <template>
   <div>
+    <!-- 未读预订与后厨忌口自动推送提醒条 -->
+    <el-card
+      v-if="unreadNotifications.length > 0"
+      shadow="never"
+      style="margin-bottom: 14px; border: 1px solid rgba(197, 160, 89, 0.45); background: #fffaf0"
+    >
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px">
+        <div style="display: flex; align-items: center; gap: 8px">
+          <el-tag type="danger" size="small" effect="dark">即时推送</el-tag>
+          <span style="font-weight: 600; font-size: 13px; color: #5c4314">
+            当前有 {{ unreadNotifications.length }} 条新预订 / 后厨备餐 / 候补释放自动推送
+          </span>
+        </div>
+        <div style="display: flex; gap: 8px">
+          <el-button size="small" type="primary" plain @click="markAllRead">全部标为已读</el-button>
+          <el-button size="small" @click="loadNotifications">刷新</el-button>
+        </div>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 6px; max-height: 140px; overflow-y: auto">
+        <div
+          v-for="item in unreadNotifications.slice(0, 5)"
+          :key="item.id"
+          style="
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 12px;
+            padding: 6px 10px;
+            background: #ffffff;
+            border-radius: 4px;
+            border: 1px solid rgba(197, 160, 89, 0.25);
+            font-size: 12px;
+          "
+        >
+          <div style="flex: 1; min-width: 0">
+            <strong style="color: #7a5d27; margin-right: 6px">{{ item.title }}</strong>
+            <span style="color: #555">{{ item.content }}</span>
+          </div>
+          <el-button link type="primary" size="small" @click="markOneRead(item.id)">标为已读</el-button>
+        </div>
+      </div>
+    </el-card>
+
     <!-- 顶部四维资产指标牌 -->
     <el-row :gutter="14" style="margin-bottom: 16px">
       <el-col :span="6">
@@ -148,14 +191,33 @@
 
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
+import { ElMessage } from 'element-plus';
 import { api } from '../api';
 
 const summary = ref<any>({});
 const briefing = ref<any>({});
+const unreadNotifications = ref<any[]>([]);
+
+async function loadNotifications() {
+  const res: any = await api.getBookingNotifications();
+  const list: any[] = Array.isArray(res) ? res : (res?.items || []);
+  unreadNotifications.value = list.filter((item) => !item.is_read);
+}
+
+async function markOneRead(id: number) {
+  await api.markNotificationRead(id);
+  await loadNotifications();
+}
+
+async function markAllRead() {
+  await api.markAllNotificationsRead();
+  ElMessage.success('已全部标为已读');
+  await loadNotifications();
+}
 
 async function loadData() {
   summary.value = await api.getDashboard();
-  await loadBriefing();
+  await Promise.all([loadBriefing(), loadNotifications()]);
 }
 
 async function loadBriefing() {

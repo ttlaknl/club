@@ -68,20 +68,30 @@ export const api = {
   getTransfers: (): Promise<any[]> => http.get('/admin/transfers') as any,
   getAuditLogs: (): Promise<any[]> => http.get('/admin/audit-logs') as any,
 
-  // 预订排期 & 候补
+  // 预订排期 & 候补 & 推送/短信日志
   getAvailability: (date: string): Promise<any> =>
     http.get('/bookings/availability', { params: { date } }) as any,
-  getBookings: (date?: string): Promise<any[]> =>
-    http.get('/bookings', { params: { date } }) as any,
+  getBookings: (params?: string | { date?: string; memberId?: number; status?: string }): Promise<any[]> =>
+    http.get('/bookings', {
+      params: typeof params === 'string' ? { date: params } : params,
+    }) as any,
   createBooking: (data: any): Promise<any> => http.post('/bookings', data) as any,
   cancelBooking: (id: number, forfeitOnLateCancel = true): Promise<any> =>
     http.post(`/bookings/${id}/cancel`, { forfeitOnLateCancel }) as any,
   getWaitlists: (): Promise<any[]> => http.get('/bookings/waitlist') as any,
+  getBookingNotifications: (): Promise<any> => http.get('/bookings/notifications') as any,
+  markNotificationRead: (id: number): Promise<any> => http.post(`/bookings/notifications/${id}/read`) as any,
+  markAllNotificationsRead: (): Promise<any> => http.post('/bookings/notifications/read-all') as any,
+  getSmsLogs: (): Promise<any[]> => http.get('/bookings/sms-logs') as any,
 
   // POS & 商品 & 手机移动收银
-  getProducts: (category?: string): Promise<any[]> =>
-    http.get('/pos/products', { params: { category } }) as any,
+  getPointsRule: (category = 'ALL'): Promise<any> =>
+    http.get('/pos/points-rule', { params: { category } }) as any,
+  getProducts: (category?: string, includeInactive = false): Promise<any[]> =>
+    http.get('/pos/products', { params: { category, includeInactive: includeInactive ? '1' : undefined } }) as any,
   createProduct: (data: any): Promise<any> => http.post('/pos/products', data) as any,
+  updateProduct: (id: number, data: any): Promise<any> => http.put(`/pos/products/${id}`, data) as any,
+  previewOrder: (data: any): Promise<any> => http.post('/pos/preview', data) as any,
   inspectMemberCode: (data: { dynamicToken?: string; memberQuery?: string }): Promise<any> =>
     http.post('/pos/inspect-code', data) as any,
   mobileDeposit: (data: any): Promise<any> => http.post('/pos/mobile-deposit', data) as any,

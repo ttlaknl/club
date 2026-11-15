@@ -154,6 +154,89 @@
       </el-table>
     </el-card>
 
+    <!-- 预订自动推送与短信发送回执 -->
+    <el-card shadow="never" style="margin-top: 16px">
+      <template #header>
+        <div style="display: flex; justify-content: space-between; align-items: center">
+          <div style="display: flex; align-items: center; gap: 10px">
+            <span style="font-weight: 600; letter-spacing: 1px">预订自动推送与短信发送回执</span>
+            <el-tag v-if="unreadNotificationCount > 0" type="danger" size="small" effect="dark">
+              {{ unreadNotificationCount }} 条未读推送
+            </el-tag>
+          </div>
+          <div style="display: flex; align-items: center; gap: 8px">
+            <el-button
+              v-if="unreadNotificationCount > 0"
+              size="small"
+              type="primary"
+              plain
+              @click="handleMarkAllRead"
+            >
+              全部标为已读
+            </el-button>
+            <el-button size="small" @click="loadAll">刷新回执</el-button>
+          </div>
+        </div>
+      </template>
+
+      <el-tabs v-model="activePushTab">
+        <el-tab-pane :label="`系统自动推送 (${notifications.length})`" name="notifications">
+          <el-table :data="notifications" size="small" max-height="280" empty-text="暂无自动推送记录">
+            <el-table-column label="状态" width="80">
+              <template #default="{ row }">
+                <el-tag :type="row.is_read ? 'info' : 'danger'" size="small">
+                  {{ row.is_read ? '已读' : '未读' }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column prop="category" label="触发事件" width="165">
+              <template #default="{ row }">
+                <el-tag size="small" effect="plain">{{ row.category }}</el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column prop="target_role" label="接收端" width="90" />
+            <el-table-column prop="title" label="推送标题" min-width="180" />
+            <el-table-column prop="content" label="推送内容" min-width="260" show-overflow-tooltip />
+            <el-table-column prop="created_at" label="推送时间" width="165" />
+            <el-table-column label="操作" width="95" align="right">
+              <template #default="{ row }">
+                <el-button
+                  v-if="!row.is_read"
+                  link
+                  type="primary"
+                  size="small"
+                  @click="handleMarkRead(row.id)"
+                >
+                  标为已读
+                </el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+        </el-tab-pane>
+
+        <el-tab-pane :label="`短信网关审计日志 (${smsLogs.length})`" name="sms">
+          <el-table :data="smsLogs" size="small" max-height="280" empty-text="暂无短信发送日志">
+            <el-table-column prop="scene_label" label="业务场景" width="140" />
+            <el-table-column prop="masked_target" label="脱敏手机号" width="130">
+              <template #default="{ row }">
+                <span style="font-family: var(--font-num)">{{ row.masked_target }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column prop="provider_mode" label="通道模式" width="120">
+              <template #default="{ row }">
+                <el-tag :type="row.provider_mode === 'SIMULATED' ? 'warning' : 'success'" size="small">
+                  {{ row.provider_mode }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column prop="status" label="状态" width="90" />
+            <el-table-column prop="summary" label="报文摘要" min-width="260" show-overflow-tooltip />
+            <el-table-column prop="created_at" label="发送时间" width="165" />
+          </el-table>
+        </el-tab-pane>
+      </el-tabs>
+    </el-card>
+
     <!-- 新建预订弹窗 -->
     <el-dialog v-model="dialogVisible" title="执事代客锁席（含私宴T-1校验与饮食忌口）" width="560px">
       <el-form label-width="115px">
@@ -205,16 +288,29 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api } from '../api';
 
-const tomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+function formatLocalDate(dt = new Date()): string {
+  const y = dt.getFullYear();
+  const m = String(dt.getMonth() + 1).padStart(2, '0');
+  const d = String(dt.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+const tomorrow = formatLocalDate(new Date(Date.now() + 86400000));
 const selectedDate = ref(tomorrow);
 const availability = ref<any>({});
 const bookings = ref<any[]>([]);
 const waitlists = ref<any[]>([]);
 const members = ref<any[]>([]);
+const notifications = ref<any[]>([]);
+const smsLogs = ref<any[]>([]);
+const activePushTab = ref('notifications');
+const unreadNotificationCount = computed(
+  () => notifications.value.filter((item) => !item.is_read).length,
+);
 
 const presetDietaryTags = [
   '海鲜过敏', '坚果过敏', '不吃牛肉', '不吃羊肉', '不吃香菜', '免葱姜蒜', '免辣', '少盐少油', '清真', '全素',
@@ -239,16 +335,31 @@ async function loadAvailability() {
 }
 
 async function loadAll() {
-  const [av, bks, wl, mems] = await Promise.all([
+  const [av, bks, wl, mems, notifs, logs] = await Promise.all([
     api.getAvailability(selectedDate.value),
     api.getBookings(),
     api.getWaitlists(),
     api.getMembers(),
+    api.getBookingNotifications(),
+    api.getSmsLogs(),
   ]);
   availability.value = av;
   bookings.value = bks as any;
   waitlists.value = wl as any;
   members.value = mems as any;
+  notifications.value = Array.isArray(notifs) ? notifs : ((notifs as any)?.items || []);
+  smsLogs.value = logs as any;
+}
+
+async function handleMarkRead(id: number) {
+  await api.markNotificationRead(id);
+  await loadAll();
+}
+
+async function handleMarkAllRead() {
+  await api.markAllNotificationsRead();
+  ElMessage.success('已全部标为已读');
+  await loadAll();
 }
 
 function openNewBookingModal() {

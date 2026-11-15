@@ -66,15 +66,20 @@ export const clientApi = {
     data: { oldPassword: string; newPassword: string }
   ): Promise<any> => http.put(`/members/${id}/pay-password`, data) as any,
 
-  // 预订
+  // 预订与我的行程
   getAvailability: (date: string): Promise<any> =>
     http.get('/bookings/availability', { params: { date } }) as any,
+  getMyBookings: (): Promise<any> => http.get('/bookings/my') as any,
   createBooking: (data: any): Promise<any> => http.post('/bookings', data) as any,
+  cancelBooking: (id: number): Promise<any> =>
+    http.post(`/bookings/${id}/cancel`, { forfeitOnLateCancel: true }) as any,
   joinWaitlist: (data: any): Promise<any> => http.post('/bookings/waitlist', data) as any,
+  cancelWaitlist: (id: number): Promise<any> => http.post(`/bookings/waitlist/${id}/cancel`) as any,
 
   // 商品与积分兑换
   getProducts: (category?: string): Promise<any[]> =>
     http.get('/pos/products', { params: { category } }) as any,
+  getPointsRule: (): Promise<any> => http.get('/pos/points-rule') as any,
   exchangePointsProduct: (data: any): Promise<any> => http.post('/pos/orders', data) as any,
 
   // 雪茄品鉴手账

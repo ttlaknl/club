@@ -194,10 +194,20 @@
 
         <!-- 模式 A：手机扫码消费收银 -->
         <div v-if="mobileTab === 'BILL'">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px">
+            <el-radio-group v-model="mobileOrderType" size="small">
+              <el-radio-button value="POS_CONSUME">常规收银</el-radio-button>
+              <el-radio-button value="POINTS_EXCHANGE">积分全额兑换</el-radio-button>
+            </el-radio-group>
+            <span style="font-size: 11px; color: #9c9181">
+              {{ pointsRule.points_to_rmb_rate || 1 }} 积分=¥1 (限{{ pointsRule.max_deduct_percent ?? 10 }}%)
+            </span>
+          </div>
+
           <div style="font-size: 11px; color: #9c9181; margin-bottom: 6px">点选消费项目加入掌上账单：</div>
           <div style="max-height: 185px; overflow-y: auto; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 12px">
             <div
-              v-for="p in products"
+              v-for="p in displayMobileProducts"
               :key="p.id"
               @click="addMobileCart(p)"
               style="
@@ -213,7 +223,7 @@
               </div>
               <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 4px">
                 <span style="font-family: var(--font-num); font-size: 13px; color: #e4cc97; font-weight: 700">
-                  ¥{{ p.price }}
+                  {{ mobileOrderType === 'POINTS_EXCHANGE' ? `${p.points_price} 积分` : `¥${p.price}` }}
                 </span>
                 <span style="font-size: 10px; color: #9c9181">＋入单</span>
               </div>
@@ -233,17 +243,59 @@
               <span style="color: #efe9de">{{ item.name }} × {{ item.quantity }}</span>
               <div>
                 <span style="font-family: var(--font-num); color: #e4cc97; margin-right: 8px">
-                  ¥{{ (item.price * item.quantity).toLocaleString() }}
+                  {{ mobileOrderType === 'POINTS_EXCHANGE' ? `${(item.pointsPrice || 0) * item.quantity} 分` : `¥${(item.price * item.quantity).toLocaleString()}` }}
                 </span>
                 <span style="color: #d96b5c; cursor: pointer" @click="mobileCart.splice(idx, 1)">移除</span>
               </div>
             </div>
+
+            <div
+              v-if="mobileOrderType === 'POS_CONSUME' && scannedMember?.confirmedBookings?.length"
+              style="margin-top: 8px; padding-top: 8px; border-top: 1px dashed rgba(197,160,89,0.18)"
+            >
+              <div style="font-size: 11px; color: #9c9181; margin-bottom: 4px">核销预订冻结定金</div>
+              <el-select v-model="mobileBookingId" clearable placeholder="不关联预订定金" size="small" style="width: 100%">
+                <el-option
+                  v-for="bk in scannedMember.confirmedBookings"
+                  :key="bk.id"
+                  :label="`${bk.booking_date} ${bk.time_slot} · 冻 ¥${bk.deposit_amount}`"
+                  :value="bk.id"
+                />
+              </el-select>
+            </div>
+
+            <div
+              v-if="mobileOrderType === 'POS_CONSUME' && scannedMember && Number(pointsRule.points_to_rmb_rate) > 0"
+              style="margin-top: 8px; display: flex; justify-content: space-between; align-items: center; gap: 8px"
+            >
+              <span style="font-size: 11px; color: #9c9181">积分抵扣 (可用 {{ scannedMember.pointsBalance || 0 }})</span>
+              <el-input-number v-model="mobilePointsToUse" :min="0" :step="10" size="small" style="width: 110px" />
+            </div>
+
+            <div
+              v-if="mobilePreview && mobileOrderType === 'POS_CONSUME'"
+              style="font-size: 11px; color: #b7a991; margin-top: 6px; display: flex; justify-content: space-between"
+            >
+              <span>定金抵扣 ¥{{ mobilePreview.depositAppliedAmount || 0 }} · 积分抵 ¥{{ mobilePreview.pointsDiscountAmount || 0 }}</span>
+              <span v-if="mobilePreview.depositRefundAmount > 0" style="color: #6cc48c">退多余定金 ¥{{ mobilePreview.depositRefundAmount }}</span>
+            </div>
+
             <div style="border-top: 1px dashed rgba(197,160,89,0.2); margin-top: 8px; padding-top: 8px; display: flex; justify-content: space-between; align-items: baseline">
-              <span style="font-size: 12px; color: #9c9181">掌上账单合计</span>
+              <span style="font-size: 12px; color: #9c9181">{{ mobileOrderType === 'POINTS_EXCHANGE' ? '合计消耗积分' : '实付折后净额' }}</span>
               <span style="font-family: var(--font-num); font-size: 20px; font-weight: 700; color: #e4cc97">
-                ¥{{ mobileTotal.toLocaleString() }}
+                {{ mobileOrderType === 'POINTS_EXCHANGE' ? `${mobilePointsTotal} 积分` : `¥${mobilePayableAmount.toLocaleString()}` }}
               </span>
             </div>
+          </div>
+
+          <div v-if="mobileOrderType === 'POS_CONSUME'" style="margin-bottom: 10px">
+            <div style="font-size: 11px; color: #9c9181; margin-bottom: 4px">结算方式</div>
+            <el-radio-group v-model="mobilePayChannel" size="small">
+              <el-radio-button value="BALANCE">储值余额</el-radio-button>
+              <el-radio-button value="CREDIT">贵宾挂账</el-radio-button>
+              <el-radio-button value="WECHAT">微信</el-radio-button>
+              <el-radio-button value="ALIPAY">支付宝</el-radio-button>
+            </el-radio-group>
           </div>
 
           <div style="margin-bottom: 10px">
@@ -271,7 +323,7 @@
             :disabled="!mobileCart.length || !scanTokenInput"
             @click="submitMobileBill"
           >
-            扫码发起收银核销 (¥{{ mobileTotal.toLocaleString() }})
+            {{ mobileOrderType === 'POINTS_EXCHANGE' ? `扫码确认积分兑换 (${mobilePointsTotal} 分)` : `扫码发起收银核销 (¥${mobilePayableAmount.toLocaleString()})` }}
           </el-button>
 
           <div
@@ -389,7 +441,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import { api } from '../api';
 
@@ -397,6 +449,7 @@ const members = ref<any[]>([]);
 const products = ref<any[]>([]);
 const campaigns = ref<any[]>([]);
 const recentOrders = ref<any[]>([]);
+const pointsRule = ref<any>({ points_to_rmb_rate: 1, max_deduct_percent: 10 });
 
 const scanTokenInput = ref('');
 const memberQueryInput = ref('');
@@ -409,6 +462,11 @@ const videoRef = ref<HTMLVideoElement | null>(null);
 let mediaStream: MediaStream | null = null;
 
 // 手机点单收银
+const mobileOrderType = ref<'POS_CONSUME' | 'POINTS_EXCHANGE'>('POS_CONSUME');
+const mobilePayChannel = ref<'BALANCE' | 'CREDIT' | 'WECHAT' | 'ALIPAY'>('BALANCE');
+const mobileBookingId = ref<number | undefined>(undefined);
+const mobilePointsToUse = ref(0);
+const mobilePreview = ref<any>(null);
 const mobileCart = ref<any[]>([]);
 const verifyMode = ref<'MOBILE_POPUP' | 'POS_KEYPAD'>('MOBILE_POPUP');
 const keypadPwd = ref('');
@@ -422,6 +480,12 @@ const depositForm = ref({
   paymentChannel: 'WECHAT',
 });
 
+const displayMobileProducts = computed(() =>
+  mobileOrderType.value === 'POINTS_EXCHANGE'
+    ? products.value.filter((p) => Number(p.points_price) > 0)
+    : products.value
+);
+
 const rechargeCampaigns = computed(() =>
   campaigns.value.filter((c) => c.campaign_type === 'RECHARGE_PROMO' && c.is_active === 1)
 );
@@ -430,17 +494,63 @@ const mobileTotal = computed(() =>
   mobileCart.value.reduce((sum, it) => sum + it.price * it.quantity, 0)
 );
 
+const mobilePointsTotal = computed(() =>
+  mobileCart.value.reduce((sum, it) => sum + (Number(it.pointsPrice) || 0) * it.quantity, 0)
+);
+
+const mobilePayableAmount = computed(() => {
+  if (mobilePreview.value && mobileOrderType.value === 'POS_CONSUME') {
+    return Number(mobilePreview.value.actualPaidAmount ?? mobileTotal.value);
+  }
+  return mobileTotal.value;
+});
+
+async function refreshMobilePreview() {
+  if (!scannedMember.value?.memberId || mobileCart.value.length === 0) {
+    mobilePreview.value = null;
+    return;
+  }
+  try {
+    mobilePreview.value = await api.previewOrder({
+      memberId: scannedMember.value.memberId,
+      orderType: mobileOrderType.value,
+      pointsToUse: mobileOrderType.value === 'POS_CONSUME' ? mobilePointsToUse.value : 0,
+      bookingId: mobileOrderType.value === 'POS_CONSUME' ? mobileBookingId.value : undefined,
+      items: mobileCart.value.map((x) => ({ productId: x.productId, quantity: x.quantity })),
+    });
+  } catch {
+    mobilePreview.value = null;
+  }
+}
+
+watch(mobileOrderType, () => {
+  mobileCart.value = [];
+  mobilePointsToUse.value = 0;
+  mobileBookingId.value = undefined;
+  mobilePreview.value = null;
+});
+
+watch(
+  [() => scannedMember.value?.memberId, mobileCart, mobileBookingId, mobilePointsToUse],
+  () => {
+    refreshMobilePreview();
+  },
+  { deep: true }
+);
+
 async function loadAll() {
-  const [mems, prods, camps, ords] = await Promise.all([
+  const [mems, prods, camps, ords, rule] = await Promise.all([
     api.getMembers(),
     api.getProducts(),
     api.getCampaigns(),
     api.getOrders(),
+    api.getPointsRule().catch(() => ({ points_to_rmb_rate: 1, max_deduct_percent: 10 })),
   ]);
   members.value = mems as any;
   products.value = prods as any;
   campaigns.value = camps as any;
   recentOrders.value = (ords as any[]).slice(0, 10);
+  pointsRule.value = rule;
 
   if (rechargeCampaigns.value.length > 0 && !depositForm.value.campaignId) {
     selectDepositCampaign(rechargeCampaigns.value[0]);
@@ -515,6 +625,7 @@ function addMobileCart(p: any) {
       productId: p.id,
       name: p.name,
       price: p.price,
+      pointsPrice: p.points_price || 0,
       quantity: 1,
       consumeMode: p.support_custody === 1 ? 'INTO_CUSTODY' : 'IN_STORE',
     });
@@ -527,14 +638,16 @@ async function submitMobileBill() {
     return;
   }
   try {
+    const isPointsExchange = mobileOrderType.value === 'POINTS_EXCHANGE';
     const res: any = await api.scanAndBill({
       dynamicToken: scanTokenInput.value.trim(),
       verifyMode: verifyMode.value,
       payPassword: keypadPwd.value,
       orderPayload: {
-        orderType: 'POS_CONSUME',
-        payChannel: 'BALANCE',
-        pointsToUse: 0,
+        orderType: mobileOrderType.value,
+        payChannel: isPointsExchange ? 'POINTS' : mobilePayChannel.value,
+        pointsToUse: isPointsExchange ? 0 : mobilePointsToUse.value,
+        bookingId: isPointsExchange ? undefined : mobileBookingId.value,
         items: mobileCart.value,
       },
     });
@@ -544,6 +657,9 @@ async function submitMobileBill() {
       mobileCart.value = [];
       keypadPwd.value = '';
       scanTokenInput.value = '';
+      mobileBookingId.value = undefined;
+      mobilePointsToUse.value = 0;
+      mobilePreview.value = null;
       if (scannedMember.value?.memberNo) {
         await handleLookupByQuery(scannedMember.value.memberNo);
       }
@@ -567,6 +683,9 @@ function startPolling(verifId: number) {
         pendingVerifId.value = null;
         mobileCart.value = [];
         scanTokenInput.value = '';
+        mobileBookingId.value = undefined;
+        mobilePointsToUse.value = 0;
+        mobilePreview.value = null;
         ElMessage.success(`贵宾手机端已输入密码确认！单号 ${st.order?.order_no} 收银完成`);
         if (scannedMember.value?.memberNo) {
           await handleLookupByQuery(scannedMember.value.memberNo);

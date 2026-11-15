@@ -1,5 +1,29 @@
 <template>
   <div>
+    <!-- 自动候补释放与预订消息提示横幅 -->
+    <div
+      v-if="activeWaitlistNotice || unreadMemberNotices.length > 0"
+      class="lacquer-card"
+      style="border-color: rgba(197, 160, 89, 0.55); background: rgba(197, 160, 89, 0.1)"
+    >
+      <div v-if="activeWaitlistNotice" style="display: flex; justify-content: space-between; align-items: center; gap: 10px">
+        <div style="font-size: 12px; color: #f5dfb0">
+          <strong>席位空出提醒：</strong>
+          {{ activeWaitlistNotice.target_date }} {{ activeWaitlistNotice.time_slot === 'LUNCH' ? '午席' : '晚席' }} 已可预订，请尽快锁定！
+        </div>
+        <button class="btn-brass" style="padding: 5px 10px; font-size: 11px; white-space: nowrap" @click="jumpToWaitlistSlot(activeWaitlistNotice)">
+          立即前往锁席
+        </button>
+      </div>
+      <div
+        v-for="n in unreadMemberNotices.slice(0, 2)"
+        :key="n.id"
+        style="font-size: 11px; color: #d8c7a3; margin-top: 6px; line-height: 1.5"
+      >
+        • {{ n.title }}：{{ n.content }}
+      </div>
+    </div>
+
     <!-- 顶部业态切换：壹号私宴厅 vs 独立棋牌室 -->
     <div class="segmented-bar" style="grid-template-columns: 1fr 1fr">
       <div
@@ -188,6 +212,72 @@
         {{ serviceType === 'DINING_WITH_MAHJONG' ? '确认锁席 · 冻结 ¥1,000 备菜定金' : '确认预约棋牌雅席' }}
       </button>
     </div>
+
+    <!-- 我的预订与候补行程 -->
+    <div class="lacquer-card" style="margin-top: 16px">
+      <div class="section-header">
+        <span class="section-title-cn">我的雅席与候补行程</span>
+        <span class="section-sub-en">MY RESERVATIONS</span>
+      </div>
+
+      <div v-if="myBookings.length === 0 && myWaitlists.length === 0" style="font-size: 12px; color: var(--ink-secondary); text-align: center; padding: 14px 0">
+        暂无预订或候补记录
+      </div>
+
+      <div
+        v-for="b in myBookings"
+        :key="'b-' + b.id"
+        style="padding: 10px; border-radius: 6px; background: #12100d; border: 1px solid rgba(197, 160, 89, 0.16); margin-bottom: 8px"
+      >
+        <div style="display: flex; justify-content: space-between; align-items: center">
+          <span style="font-family: var(--font-num); font-size: 13px; font-weight: 600; color: var(--ink-light)">
+            {{ b.booking_date }} · {{ b.time_slot === 'LUNCH' ? '午席' : '晚席' }}
+          </span>
+          <span style="font-size: 11px" :style="{ color: b.status === 'CONFIRMED' ? '#7ab88f' : b.status === 'COMPLETED' ? '#c5a059' : '#9c9181' }">
+            {{ b.status === 'CONFIRMED' ? '已锁席' : b.status === 'COMPLETED' ? '已核销' : '已取消' }}
+          </span>
+        </div>
+        <div style="font-size: 11px; color: var(--ink-secondary); margin-top: 4px; display: flex; justify-content: space-between; align-items: center">
+          <span>
+            {{ b.service_type === 'DINING_WITH_MAHJONG' ? '私宴+棋牌' : '独立棋牌' }} · {{ b.guest_count }}位
+            <template v-if="b.deposit_amount > 0">
+              · 定金 ¥{{ b.deposit_amount }}({{ b.deposit_status === 'FROZEN' ? '冻结中' : b.deposit_status === 'APPLIED' ? '已抵扣' : b.deposit_status === 'REFUNDED' ? '已退还' : '已扣罚' }})
+            </template>
+          </span>
+          <button
+            v-if="b.status === 'CONFIRMED'"
+            class="btn-ghost"
+            style="padding: 3px 8px; font-size: 11px; border-color: rgba(217, 107, 92, 0.5); color: #f0b8b3"
+            @click="handleCancelBooking(b)"
+          >
+            退席取消
+          </button>
+        </div>
+      </div>
+
+      <div
+        v-for="w in myWaitlists"
+        :key="'w-' + w.id"
+        style="padding: 10px; border-radius: 6px; background: #16130e; border: 1px dashed rgba(197, 160, 89, 0.3); margin-bottom: 8px"
+      >
+        <div style="display: flex; justify-content: space-between; align-items: center">
+          <span style="font-family: var(--font-num); font-size: 12px; color: #e4cc97">
+            [候补] {{ w.target_date }} · {{ w.time_slot === 'LUNCH' ? '午席' : '晚席' }} ({{ w.guest_count }}位)
+          </span>
+          <span style="font-size: 11px; color: #7ab88f" v-if="w.status === 'NOTIFIED'">已有空席待锁</span>
+          <span style="font-size: 11px; color: var(--ink-secondary)" v-else>{{ w.status }}</span>
+        </div>
+        <div v-if="w.status === 'WAITING' || w.status === 'NOTIFIED'" style="margin-top: 6px; text-align: right">
+          <button
+            class="btn-ghost"
+            style="padding: 3px 8px; font-size: 11px"
+            @click="handleCancelWaitlist(w.id)"
+          >
+            撤销候补
+          </button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -198,8 +288,15 @@ import { clientApi } from '../api';
 const props = defineProps<{ member: any; overview: any }>();
 const emit = defineEmits(['refresh', 'toast']);
 
-const todayStr = new Date().toISOString().slice(0, 10);
-const tomorrowStr = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+function formatLocalDate(dt = new Date()): string {
+  const y = dt.getFullYear();
+  const m = String(dt.getMonth() + 1).padStart(2, '0');
+  const d = String(dt.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+const todayStr = formatLocalDate(new Date());
+const tomorrowStr = formatLocalDate(new Date(Date.now() + 86400000));
 
 const serviceType = ref<'DINING_WITH_MAHJONG' | 'MAHJONG_ONLY'>('DINING_WITH_MAHJONG');
 const bookingDate = ref(tomorrowStr);
@@ -209,6 +306,12 @@ const dietaryTags = ref<string[]>([]);
 const dietaryNotes = ref('');
 const prePrepareItems = ref<string[]>([]);
 const avail = ref<any>({});
+const myBookings = ref<any[]>([]);
+const myWaitlists = ref<any[]>([]);
+const unreadMemberNotices = ref<any[]>([]);
+const activeWaitlistNotice = computed(() =>
+  myWaitlists.value.find((w) => w.status === 'NOTIFIED')
+);
 
 const dietaryOptions = [
   '海鲜过敏',
@@ -229,7 +332,7 @@ const quickDates = computed(() => {
   const list = [];
   for (let i = 0; i < 5; i++) {
     const dt = new Date(Date.now() + i * 86400000);
-    const dateStr = dt.toISOString().slice(0, 10);
+    const dateStr = formatLocalDate(dt);
     const disabled = serviceType.value === 'DINING_WITH_MAHJONG' && i === 0;
     list.push({
       dateStr,
@@ -293,6 +396,24 @@ async function loadAvail() {
   avail.value = await clientApi.getAvailability(bookingDate.value);
 }
 
+async function loadMySchedule() {
+  try {
+    const res: any = await clientApi.getMyBookings();
+    myBookings.value = res.bookings || [];
+    myWaitlists.value = res.waitlists || [];
+    unreadMemberNotices.value = (res.notifications || []).filter((n: any) => !n.is_read);
+  } catch {
+    // ignore if session refreshed
+  }
+}
+
+async function jumpToWaitlistSlot(w: any) {
+  serviceType.value = 'DINING_WITH_MAHJONG';
+  bookingDate.value = w.target_date;
+  timeSlot.value = w.time_slot;
+  await loadAvail();
+}
+
 async function submitBooking() {
   try {
     await clientApi.createBooking({
@@ -309,7 +430,7 @@ async function submitBooking() {
     });
     alert('雅席已为您锁定，忌口叮嘱已同步主厨');
     emit('toast', '雅席已为您锁定，忌口叮嘱已同步主厨');
-    await loadAvail();
+    await Promise.all([loadAvail(), loadMySchedule()]);
     emit('refresh');
   } catch (e: any) {
     alert(e.message);
@@ -329,12 +450,39 @@ async function submitWaitlist() {
     });
     alert('已登记候补席位，若有空出将第一时间通知阁下');
     emit('toast', '已登记候补席位，若有空出将第一时间通知阁下');
+    await loadMySchedule();
   } catch (e: any) {
     alert(e.message);
     emit('toast', e.message);
   }
 }
 
+async function handleCancelBooking(b: any) {
+  if (!confirm(`确认退订 ${b.booking_date} ${b.time_slot === 'LUNCH' ? '午席' : '晚席'}？提前一日以上退订将全额退还定金，当日退订将按会所规则扣罚定金。`)) {
+    return;
+  }
+  try {
+    const res: any = await clientApi.cancelBooking(b.id);
+    emit('toast', res.message || '已取消预订');
+    await Promise.all([loadAvail(), loadMySchedule()]);
+    emit('refresh');
+  } catch (e: any) {
+    alert(e.message);
+  }
+}
+
+async function handleCancelWaitlist(id: number) {
+  try {
+    await clientApi.cancelWaitlist(id);
+    emit('toast', '已撤销候补登记');
+    await loadMySchedule();
+  } catch (e: any) {
+    alert(e.message);
+  }
+}
+
 watch(() => props.member?.id, syncMemberPrefs, { immediate: true });
-onMounted(loadAvail);
+onMounted(async () => {
+  await Promise.all([loadAvail(), loadMySchedule()]);
+});
 </script>

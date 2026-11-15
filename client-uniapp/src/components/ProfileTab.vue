@@ -184,7 +184,7 @@
                 color: payChannel === 'WECHAT' ? 'var(--brass-light)' : 'var(--ink-secondary)',
               }"
             >
-              微信支付 · 即时入账
+              微信渠道（挂账/记账确认）
             </div>
             <div
               @click="payChannel = 'ALIPAY'"
@@ -194,8 +194,11 @@
                 color: payChannel === 'ALIPAY' ? 'var(--brass-light)' : 'var(--ink-secondary)',
               }"
             >
-              支付宝 · 商务快捷
+              支付宝渠道（挂账/记账确认）
             </div>
+          </div>
+          <div style="font-size: 10.5px; color: var(--ink-muted); margin-top: 6px">
+            注：线上自动扣款需配置微信/支付宝正式商户号，当前点击确认仅记录会所储值账单并派发活动礼遇。
           </div>
         </div>
 
@@ -336,6 +339,43 @@
           <span class="section-sub-en">POINTS BOUTIQUE</span>
         </div>
 
+        <div
+          style="
+            margin-bottom: 12px;
+            padding: 8px 10px;
+            border-radius: 6px;
+            background: rgba(197, 160, 89, 0.08);
+            border: 1px solid rgba(197, 160, 89, 0.2);
+            font-size: 11px;
+            color: #d8c7a3;
+          "
+        >
+          <template v-if="Number(pointsRule.points_to_rmb_rate) > 0 && pointsRule.is_active !== 0">
+            到店消费积分抵现：<strong>{{ pointsRule.points_to_rmb_rate }} 积分 = ¥1</strong>（单笔最高可抵消费额 {{ pointsRule.max_deduct_percent }}%）
+          </template>
+          <template v-else>
+            当前到店消费积分抵现暂未开启，可直接使用积分全额兑领下方臻品。
+          </template>
+        </div>
+
+        <div v-if="exchangeTargetProduct" style="margin-bottom: 12px; padding: 12px; border-radius: 8px; background: #1a150f; border: 1px solid var(--brass)">
+          <div style="font-size: 12px; color: var(--brass-light); margin-bottom: 6px">
+            核验兑领「{{ exchangeTargetProduct.name }}」（消耗 {{ exchangeTargetProduct.points_price }} 积分）
+          </div>
+          <input
+            v-model="exchangePayPwd"
+            type="password"
+            maxlength="6"
+            class="field-input"
+            placeholder="请输入6位支付密码确认兑领"
+            style="margin-bottom: 8px"
+          />
+          <div style="display: flex; gap: 8px">
+            <button class="btn-brass" style="flex: 1; padding: 7px" @click="confirmExchangeProduct">确认扣分兑领</button>
+            <button class="btn-ghost" style="padding: 7px 12px" @click="exchangeTargetProduct = null">取消</button>
+          </div>
+        </div>
+
         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px">
           <div
             v-for="p in redeemableProducts"
@@ -362,7 +402,7 @@
               <span style="font-family: var(--font-num); font-size: 14px; font-weight: 600; color: var(--brass-light)">
                 {{ p.points_price }} <small style="font-size: 10px">分</small>
               </span>
-              <button class="btn-brass" style="padding: 5px 10px; font-size: 11px" @click="exchangeProduct(p)">
+              <button class="btn-brass" style="padding: 5px 10px; font-size: 11px" @click="startExchangeProduct(p)">
                 兑领
               </button>
             </div>
@@ -761,7 +801,12 @@ async function submitRecharge() {
 // 2. 挚友引荐（链接绑定 & 积分兑礼）
 const referralData = ref<any>({});
 const allProducts = ref<any[]>([]);
-const redeemableProducts = computed(() => allProducts.value.filter((p) => p.points_price));
+const pointsRule = ref<any>({ points_to_rmb_rate: 1, max_deduct_percent: 10, is_active: 1 });
+const exchangeTargetProduct = ref<any>(null);
+const exchangePayPwd = ref('');
+const redeemableProducts = computed(() =>
+  allProducts.value.filter((p) => Number(p.points_price) > 0 && p.status !== 'INACTIVE')
+);
 
 const inviteUrl = computed(() => {
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
@@ -770,14 +815,16 @@ const inviteUrl = computed(() => {
 
 async function loadReferralData() {
   if (!props.member?.id) return;
-  const [refRes, prodRes, campRes] = await Promise.all([
+  const [refRes, prodRes, campRes, ruleRes] = await Promise.all([
     clientApi.getDirectReferrals(props.member.id),
     clientApi.getProducts(),
     clientApi.getCampaigns(),
+    clientApi.getPointsRule().catch(() => ({ points_to_rmb_rate: 1, max_deduct_percent: 10, is_active: 1 })),
   ]);
   referralData.value = refRes;
   allProducts.value = prodRes;
   activeCampaigns.value = campRes || [];
+  pointsRule.value = ruleRes || pointsRule.value;
   if (rechargeTiers.value.length > 0 && !selectedCampaignId.value) {
     selectTier(rechargeTiers.value[0]);
   }
@@ -790,12 +837,23 @@ function copyInviteLink() {
   notify('专属引荐注册链接已复制，挚友通过链接注册即自动绑定关系');
 }
 
-async function exchangeProduct(p: any) {
+function startExchangeProduct(p: any) {
+  exchangeTargetProduct.value = p;
+  exchangePayPwd.value = '';
+}
+
+async function confirmExchangeProduct() {
+  if (!exchangeTargetProduct.value) return;
+  if (!/^\d{6}$/.test(exchangePayPwd.value)) {
+    return notify('请输入6位数字支付密码（若未设置请先在下方设置支付密码）');
+  }
+  const p = exchangeTargetProduct.value;
   try {
     await clientApi.exchangePointsProduct({
       memberId: props.member.id,
       orderType: 'POINTS_EXCHANGE',
       payChannel: 'POINTS',
+      payPassword: exchangePayPwd.value,
       items: [
         {
           productId: p.id,
@@ -805,6 +863,8 @@ async function exchangeProduct(p: any) {
       ],
     });
     notify(`已为您兑领「${p.name}」`);
+    exchangeTargetProduct.value = null;
+    exchangePayPwd.value = '';
     await loadReferralData();
     emit('refresh');
   } catch (e: any) {

@@ -3,10 +3,12 @@ import { seedDatabase } from '../db/seed';
 import { db } from '../db/database';
 import { hashRealPhone, isValidPhone, obfuscatePhone, restorePhone } from '../utils/phoneCipher';
 import { hashPayPassword } from '../utils/security';
-import { cancelBooking, createBooking, getVenueAvailability } from '../services/bookingService';
+import { cancelBooking, createBooking, getVenueAvailability, joinWaitlist } from '../services/bookingService';
 import {
   confirmPendingVerification,
+  executeOrderSettlement,
   issueMemberDynamicCode,
+  previewOrderCalculation,
   rechargeMember,
   refundOrder,
   scanDynamicCodeForOrder,
@@ -267,6 +269,92 @@ function runAllTests() {
   });
   assert.ok(t2.newAssetId);
   console.log('   ✅ 余额与寄养雪茄好友转赠过户全流程通过！\n');
+
+  // ------------------------------------------------------------------
+  // 测试5：预订冻结定金核销抵扣（防双扣）、消费满额赠、按时段精准候补、短信/通知落库
+  // ------------------------------------------------------------------
+  console.log('▶ [测试 5] 预订定金抵扣餐费、消费满赠、按时段候补与通知/短信审计...');
+  const futureDate2 = new Date(Date.now() + 6 * 86400000).toISOString().slice(0, 10);
+  const bkLunch = createBooking({
+    memberId: memberA,
+    serviceType: 'DINING_WITH_MAHJONG',
+    bookingDate: futureDate2,
+    timeSlot: 'LUNCH',
+    guestCount: 6,
+    dietaryTags: ['免辣'],
+    dietaryNotes: '测试定金抵扣与通知推送',
+    freezeDeposit: true,
+    depositAmount: 1000,
+  });
+  // 登记同日 DINNER（不冲突）和 LUNCH（冲突）两条候补
+  joinWaitlist({
+    memberId: memberB,
+    targetDate: futureDate2,
+    timeSlot: 'DINNER',
+    guestCount: 6,
+    dietaryTags: [],
+    dietaryNotes: '晚席候补',
+  });
+  joinWaitlist({
+    memberId: memberC,
+    targetDate: futureDate2,
+    timeSlot: 'LUNCH',
+    guestCount: 6,
+    dietaryTags: [],
+    dietaryNotes: '午席候补',
+  });
+
+  // 试算关联预订：6880私房宴，应扣除已冻结1000定金，实付5880
+  const previewWithDeposit = previewOrderCalculation(memberA, {
+    bookingId: Number((bkLunch.booking as any).id),
+    orderType: 'POS_CONSUME',
+    payChannel: 'BALANCE',
+    items: [{ productId: 10, quantity: 1, consumeMode: 'IN_STORE' }],
+  });
+  assert.strictEqual(previewWithDeposit.depositAppliedAmount, 1000, '关联预订必须抵扣已冻结定金 ¥1,000');
+  assert.strictEqual(previewWithDeposit.payableAmount, 5880, '扣减定金后实付金额必须为 ¥5,880（绝不双扣）');
+
+  // 执行结账：实际消费 6880 + 1580 = 8460 >= 8000，应触发 CMP-CONSUME-8K 消费满赠
+  const settleRes = executeOrderSettlement(memberA, {
+    bookingId: Number((bkLunch.booking as any).id),
+    orderType: 'POS_CONSUME',
+    payChannel: 'CASH',
+    items: [
+      { productId: 10, quantity: 1, consumeMode: 'IN_STORE' },
+      { productId: 3, quantity: 1, consumeMode: 'TAKEAWAY' },
+    ],
+  });
+  assert.strictEqual(settleRes.depositAppliedAmount, 1000);
+  assert.strictEqual((settleRes.order as any).cash_paid_amount, 7460);
+  assert.ok(settleRes.campaignReward && settleRes.campaignReward.bonusPoints === 600, '满8000消费应自动触发 CONSUME_GIFT 赠送600积分');
+  const bkAfterSettle = db.prepare('SELECT status, deposit_status FROM bookings WHERE id = ?').get((bkLunch.booking as any).id) as any;
+  assert.strictEqual(bkAfterSettle.status, 'COMPLETED');
+  assert.strictEqual(bkAfterSettle.deposit_status, 'APPLIED');
+
+  // 测试取消 LUNCH 预订只通知 LUNCH 候补，绝不误通知 DINNER 候补
+  const bkLunch2 = createBooking({
+    memberId: memberA,
+    serviceType: 'DINING_WITH_MAHJONG',
+    bookingDate: futureDate,
+    timeSlot: 'LUNCH',
+    guestCount: 6,
+    dietaryTags: [],
+    dietaryNotes: '',
+    freezeDeposit: false,
+  });
+  joinWaitlist({ memberId: memberB, targetDate: futureDate, timeSlot: 'DINNER', guestCount: 4, dietaryTags: [], dietaryNotes: '晚席' });
+  joinWaitlist({ memberId: memberC, targetDate: futureDate, timeSlot: 'LUNCH', guestCount: 4, dietaryTags: [], dietaryNotes: '午席' });
+  const cLunch = cancelBooking((bkLunch2.booking as any).id);
+  assert.strictEqual(cLunch.notifiedWaitlistCount, 1);
+  assert.strictEqual(cLunch.waitlists[0].member_id, memberC, '取消午席必须只通知午席候补 memberC');
+
+  // 验证通知与短信日志落库且不含明文手机号
+  const staffNotices = db.prepare("SELECT * FROM system_notifications WHERE target_role = 'STAFF'").all() as any[];
+  const smsAuditRows = db.prepare('SELECT * FROM sms_logs').all() as any[];
+  assert.ok(staffNotices.length >= 2, '预订与取消应自动推送站内通知');
+  assert.ok(smsAuditRows.length >= 3, '短信网关必须写入 sms_logs 审计记录');
+  assert.strictEqual(JSON.stringify(smsAuditRows).includes('13812345001'), false, '短信日志中绝不能出现真实明文手机号');
+  console.log('   ✅ 预订定金抵扣、消费满赠触发、按餐段精准候补、站内推送与脱敏短信审计全部通过！\n');
 
   // ------------------------------------------------------------------
   // 最终步骤：清理自测过程中产生的临时数据，恢复生产环境纯净状态
