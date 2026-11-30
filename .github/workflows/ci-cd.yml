@@ -8,9 +8,9 @@ on:
   workflow_dispatch:
     inputs:
       deploy_mode:
-        description: "部署模式 (baota / docker)"
+        description: "部署模式 (留空则读取仓库 Variable DEPLOY_MODE)"
         required: false
-        default: "baota"
+        default: ""
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -31,9 +31,6 @@ jobs:
         ports:
           - 3306:3306
         options: >-
-          --character-set-server=utf8mb4
-          --collation-server=utf8mb4_unicode_ci
-          --default-time-zone=+08:00
           --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pClubHarmony_CI_Password_2026! --silent"
           --health-interval=5s
           --health-timeout=5s
@@ -135,6 +132,7 @@ jobs:
           if [ "$DEPLOY_MODE" = "docker" ]; then
             echo ">>> [2/4] 使用 Docker Compose 构建并更新容器"
             docker compose up -d --build --remove-orphans
+            docker compose restart admin-web client-uniapp
             docker image prune -f >/dev/null 2>&1 || true
             echo ">>> [3/4] 校验健康接口"
             for i in $(seq 1 20); do
