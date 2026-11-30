@@ -378,6 +378,12 @@
                 <el-form-item label="异步回调 URL">
                   <el-input v-model="wechatForm.config.notifyUrl" placeholder="https://your-domain.com/api/pay/wechat/notify" />
                 </el-form-item>
+                <el-form-item label="门店静态收款码 URL(选填)">
+                  <el-input
+                    v-model="wechatForm.config.staticQrUrl"
+                    placeholder="模拟/未接商户号时可填门店微信收款码图片地址或内容；留空自动生成动态订单码"
+                  />
+                </el-form-item>
                 <div style="display: flex; justify-content: space-between; align-items: center">
                   <span style="font-size: 11px; color: var(--ink-secondary)">
                     {{ gatewayStates.WECHAT_PAY?.updatedAt ? `最近更新：${gatewayStates.WECHAT_PAY.updatedAt}` : '尚未保存过配置' }}
@@ -449,6 +455,12 @@
                 </el-form-item>
                 <el-form-item label="异步回调 URL">
                   <el-input v-model="alipayForm.config.notifyUrl" placeholder="https://your-domain.com/api/pay/alipay/notify" />
+                </el-form-item>
+                <el-form-item label="门店静态收款码 URL(选填)">
+                  <el-input
+                    v-model="alipayForm.config.staticQrUrl"
+                    placeholder="模拟/未接商户号时可填门店支付宝收款码图片地址或内容；留空自动生成动态订单码"
+                  />
                 </el-form-item>
                 <div style="display: flex; justify-content: space-between; align-items: center">
                   <span style="font-size: 11px; color: var(--ink-secondary)">
@@ -824,7 +836,7 @@ const gatewayStates = ref<Record<string, any>>({});
 const wechatForm = ref<any>({
   isEnabled: false,
   mode: 'SIMULATED',
-  config: { appId: '', mchId: '', certSerialNo: '', apiV3Key: '', privateKeyPem: '', notifyUrl: '' },
+  config: { appId: '', mchId: '', certSerialNo: '', apiV3Key: '', privateKeyPem: '', notifyUrl: '', staticQrUrl: '' },
 });
 const wechatMpForm = ref<any>({
   isEnabled: true,
@@ -865,6 +877,7 @@ const alipayForm = ref<any>({
     appPrivateKey: '',
     alipayPublicKey: '',
     notifyUrl: '',
+    staticQrUrl: '',
   },
 });
 const smsForm = ref<any>({

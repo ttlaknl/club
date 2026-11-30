@@ -97,6 +97,19 @@ export const api = {
   updateProduct: (id: number, data: any): Promise<any> => http.put(`/pos/products/${id}`, data) as any,
   previewOrder: (data: any): Promise<any> => http.post('/pos/preview', data) as any,
   createOrder: (data: any): Promise<any> => http.post('/pos/orders', data) as any,
+  createPayOrder: (data: {
+    memberId: number;
+    payChannel: 'WECHAT' | 'ALIPAY';
+    payMode?: 'NATIVE_QR' | 'AUTH_CODE';
+    authCode?: string;
+    orderPayload: any;
+  }): Promise<any> => http.post('/pos/pay-orders', data) as any,
+  getPayOrderStatus: (payOrderNo: string): Promise<any> =>
+    http.get(`/pos/pay-orders/${encodeURIComponent(payOrderNo)}/status`) as any,
+  confirmPayOrder: (payOrderNo: string): Promise<any> =>
+    http.post(`/pos/pay-orders/${encodeURIComponent(payOrderNo)}/confirm`) as any,
+  cancelPayOrder: (payOrderNo: string): Promise<any> =>
+    http.post(`/pos/pay-orders/${encodeURIComponent(payOrderNo)}/cancel`) as any,
   inspectMemberCode: (data: { dynamicToken?: string; memberQuery?: string }): Promise<any> =>
     http.post('/pos/inspect-code', data) as any,
   mobileDeposit: (data: any): Promise<any> => http.post('/pos/mobile-deposit', data) as any,

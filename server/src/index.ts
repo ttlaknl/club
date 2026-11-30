@@ -8,12 +8,14 @@ import { bookingRouter } from './routes/bookingRoutes';
 import { posRouter } from './routes/posRoutes';
 import { custodyRouter } from './routes/custodyRoutes';
 import { adminRouter } from './routes/adminRoutes';
+import { handleAlipayNotify, handleWechatPayNotify } from './services/paymentGatewayService';
 
 const app = express();
 const PORT = Number(process.env.PORT || 3001);
 
 app.use(cors());
 app.use(express.json({ limit: '5mb' }));
+app.use(express.urlencoded({ extended: false }));
 
 app.get('/api/health', (_req, res) => {
   res.json({
@@ -29,6 +31,25 @@ app.use('/api/bookings', bookingRouter);
 app.use('/api/pos', posRouter);
 app.use('/api/custody', custodyRouter);
 app.use('/api/admin', adminRouter);
+
+// 微信支付 v3 与支付宝异步通知公开回调入口（严格验签与 AES-256-GCM 解密）
+app.post('/api/pay/wechat/notify', async (req, res) => {
+  try {
+    const ack = await handleWechatPayNotify(req.body);
+    res.json(ack);
+  } catch (err: any) {
+    res.status(400).json({ code: 'FAIL', message: err?.message || '通知验签失败' });
+  }
+});
+
+app.post('/api/pay/alipay/notify', async (req, res) => {
+  try {
+    const ack = await handleAlipayNotify(req.body || {});
+    res.send(ack);
+  } catch {
+    res.status(400).send('fail');
+  }
+});
 
 app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
   console.error('[API Error]', err);

@@ -111,8 +111,8 @@
               <el-select v-model="payChannel" style="width: 100%">
                 <el-option label="会员储值金扣款（须动态码+6位密码）" value="BALANCE" />
                 <el-option label="董事白名单挂账（须动态码+6位密码）" value="CREDIT_TAB" />
-                <el-option label="微信当面付（店员确认收款）" value="WECHAT" />
-                <el-option label="支付宝当面付（店员确认收款）" value="ALIPAY" />
+                <el-option label="微信扫码支付（主扫收款码 / 扫付款码）" value="WECHAT" />
+                <el-option label="支付宝扫码支付（主扫收款码 / 扫付款码）" value="ALIPAY" />
                 <el-option label="现金 / 银行卡POS实收" value="CASH" />
               </el-select>
             </el-form-item>
@@ -155,19 +155,31 @@
                 />
               </el-select>
             </el-form-item>
-            <el-form-item label="二次核验方式">
+            <el-form-item
+              label="二次核验方式"
+              v-if="orderMode === 'POINTS_EXCHANGE' || payChannel === 'BALANCE' || payChannel === 'CREDIT_TAB'"
+            >
               <el-radio-group v-model="verifyMode">
                 <el-radio value="MOBILE_POPUP">推送贵宾手机端弹窗授权</el-radio>
                 <el-radio value="POS_KEYPAD">案头密码键盘本人盲输</el-radio>
               </el-radio-group>
             </el-form-item>
-            <el-form-item label="6位支付密码" v-if="verifyMode === 'POS_KEYPAD'">
+            <el-form-item
+              label="6位支付密码"
+              v-if="verifyMode === 'POS_KEYPAD' && (orderMode === 'POINTS_EXCHANGE' || payChannel === 'BALANCE' || payChannel === 'CREDIT_TAB')"
+            >
               <el-input v-model="keypadPwd" type="password" maxlength="6" show-password placeholder="请由贵宾本人输入6位密码" />
             </el-form-item>
           </el-form>
 
           <el-button type="primary" style="width: 100%; height: 40px; font-weight: 600; letter-spacing: 1.5px" @click="submitScanBilling" :disabled="!cart.length">
-            核验动态码并交割账单
+            {{
+              orderMode === 'POS_CONSUME' && payChannel === 'WECHAT'
+                ? '发起微信扫码收款'
+                : orderMode === 'POS_CONSUME' && payChannel === 'ALIPAY'
+                  ? '发起支付宝扫码收款'
+                  : '核验动态码并交割账单'
+            }}
           </el-button>
 
           <!-- 等待会员手机二次验证实时状态 -->
@@ -237,6 +249,83 @@
         </el-table-column>
       </el-table>
     </el-card>
+
+    <!-- 微信 / 支付宝扫码收款台弹窗 -->
+    <el-dialog
+      v-model="scanPayDialogVisible"
+      :title="activeScanPay?.payChannel === 'WECHAT' ? '微信扫码收款台' : '支付宝扫码收款台'"
+      width="440px"
+      :close-on-click-modal="false"
+      @close="handleScanPayDialogClose"
+    >
+      <div v-if="activeScanPay">
+        <div style="text-align: center; padding: 10px 12px; background: #f8f4ec; border: 1px solid #dfd3bc; border-radius: 6px; margin-bottom: 14px">
+          <div style="font-size: 12px; color: var(--ink-secondary)">
+            {{ activeScanPay.memberName }} · {{ activeScanPay.subject }}
+            <el-tag size="small" :type="activeScanPay.isLiveGateway ? 'success' : 'warning'" style="margin-left: 6px">
+              {{ activeScanPay.isLiveGateway ? '实名商户网关' : (activeScanPay.usingStaticQr ? '门店收款码' : '模拟收银') }}
+            </el-tag>
+          </div>
+          <div style="font-family: var(--font-num); font-size: 28px; font-weight: 700; color: #8c6928; margin: 4px 0">
+            ¥{{ Number(activeScanPay.amount || 0).toLocaleString() }}
+          </div>
+          <div style="font-size: 11px; color: var(--ink-secondary)">支付单号：{{ activeScanPay.payOrderNo }}</div>
+        </div>
+
+        <el-tabs v-model="scanPayTab" stretch>
+          <el-tab-pane label="出示收款码（主扫）" name="NATIVE_QR">
+            <div style="display: flex; flex-direction: column; align-items: center; padding: 8px 0">
+              <div style="padding: 12px; background: #fff; border: 1px solid #e6decb; border-radius: 8px; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.06)">
+                <img :src="activeScanPay.qrDataUrl" alt="收款二维码" style="width: 210px; height: 210px; display: block; object-fit: contain" />
+              </div>
+              <div style="font-size: 12px; color: var(--ink-secondary); text-align: center; margin-top: 10px; line-height: 1.5">
+                <template v-if="activeScanPay.isLiveGateway && !activeScanPay.confirmRequired">
+                  请贵宾使用{{ activeScanPay.payChannel === 'WECHAT' ? '微信' : '支付宝' }}扫一扫完成支付，系统每 2 秒自动同步到账状态...
+                </template>
+                <template v-else-if="activeScanPay.usingStaticQr">
+                  已展示门店预设收款码，请核实贵宾{{ activeScanPay.payChannel === 'WECHAT' ? '微信' : '支付宝' }}到账后点击下方确认入账
+                </template>
+                <template v-else>
+                  当前处于模拟网关模式（未启用商户直连），可直接点击确认核销体验完整入账流程
+                </template>
+              </div>
+              <el-button
+                v-if="activeScanPay.confirmRequired"
+                type="primary"
+                style="width: 100%; margin-top: 12px; height: 38px; font-weight: 600"
+                :loading="confirmingScanPay"
+                @click="confirmDesktopScanPay"
+              >
+                已核实收款 · 确认核销入账
+              </el-button>
+            </div>
+          </el-tab-pane>
+
+          <el-tab-pane label="扫贵宾付款码（被扫）" name="AUTH_CODE">
+            <div style="padding: 10px 0">
+              <el-input
+                v-model="authCodeInput"
+                placeholder="请用案头扫码枪扫描或输入微信(10-15开头18位)/支付宝(25-30开头)付款码"
+                clearable
+                @keyup.enter="submitDesktopAuthCodePay"
+              />
+              <el-button
+                type="primary"
+                style="width: 100%; margin-top: 12px; height: 38px; font-weight: 600"
+                :loading="confirmingScanPay"
+                :disabled="!authCodeInput.trim()"
+                @click="submitDesktopAuthCodePay"
+              >
+                发起{{ activeScanPay.payChannel === 'WECHAT' ? '微信' : '支付宝' }}扣款 (¥{{ Number(activeScanPay.amount || 0).toLocaleString() }})
+              </el-button>
+            </div>
+          </el-tab-pane>
+        </el-tabs>
+      </div>
+      <template #footer>
+        <el-button @click="cancelDesktopScanPay">取消本次收款</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -261,7 +350,13 @@ const verifyMode = ref<'MOBILE_POPUP' | 'POS_KEYPAD'>('MOBILE_POPUP');
 const keypadPwd = ref('');
 
 const pendingVerifId = ref<number | null>(null);
+const scanPayDialogVisible = ref(false);
+const activeScanPay = ref<any>(null);
+const scanPayTab = ref<'NATIVE_QR' | 'AUTH_CODE'>('NATIVE_QR');
+const authCodeInput = ref('');
+const confirmingScanPay = ref(false);
 let pollTimer: any = null;
+let scanPayPollTimer: any = null;
 
 const filteredProducts = computed(() => {
   if (activeCat.value === 'ALL') return products.value;
@@ -357,26 +452,56 @@ async function loadAll() {
 }
 
 async function submitScanBilling() {
-  if (!dynamicToken.value.trim()) {
+  const isScanPay = orderMode.value === 'POS_CONSUME' && (payChannel.value === 'WECHAT' || payChannel.value === 'ALIPAY');
+  if (!dynamicToken.value.trim() && !(isScanPay && inspectedMember.value?.memberId)) {
     ElMessage.warning('请先扫描或输入贵宾出示的 60 秒动态身份码 Token');
     return;
   }
   try {
+    const orderPayload = {
+      bookingId: orderMode.value === 'POS_CONSUME' ? selectedBookingId.value : undefined,
+      orderType: orderMode.value,
+      payChannel: orderMode.value === 'POINTS_EXCHANGE' ? 'POINTS' : payChannel.value,
+      pointsToUse: orderMode.value === 'POS_CONSUME' ? pointsToUse.value : 0,
+      items: cart.value.map((c) => ({
+        productId: c.productId,
+        quantity: c.quantity,
+        consumeMode: c.consumeMode,
+      })),
+    };
+
+    if (isScanPay) {
+      let memberId = inspectedMember.value?.memberId;
+      if (!memberId) {
+        const info: any = await api.inspectMemberCode({ dynamicToken: dynamicToken.value.trim() });
+        inspectedMember.value = info;
+        memberId = info.memberId;
+      }
+      const res: any = await api.createPayOrder({
+        memberId,
+        payChannel: payChannel.value as 'WECHAT' | 'ALIPAY',
+        payMode: 'NATIVE_QR',
+        orderPayload,
+      });
+      if (res.status === 'PAID') {
+        ElMessage.success(`结账成功！单号 ${res.order.order_no}`);
+        resetPos();
+        await loadAll();
+      } else {
+        activeScanPay.value = { ...res, orderPayload };
+        scanPayTab.value = 'NATIVE_QR';
+        authCodeInput.value = '';
+        scanPayDialogVisible.value = true;
+        startDesktopScanPayPolling(res.payOrderNo);
+      }
+      return;
+    }
+
     const res: any = await api.scanAndBill({
       dynamicToken: dynamicToken.value.trim(),
       verifyMode: verifyMode.value,
       payPassword: keypadPwd.value,
-      orderPayload: {
-        bookingId: orderMode.value === 'POS_CONSUME' ? selectedBookingId.value : undefined,
-        orderType: orderMode.value,
-        payChannel: orderMode.value === 'POINTS_EXCHANGE' ? 'POINTS' : payChannel.value,
-        pointsToUse: orderMode.value === 'POS_CONSUME' ? pointsToUse.value : 0,
-        items: cart.value.map((c) => ({
-          productId: c.productId,
-          quantity: c.quantity,
-          consumeMode: c.consumeMode,
-        })),
-      },
+      orderPayload,
     });
 
     if (res.status === 'PAID') {
@@ -393,6 +518,114 @@ async function submitScanBilling() {
     }
   } catch (e: any) {
     ElMessage.error(e.message);
+  }
+}
+
+function stopDesktopScanPayPolling() {
+  if (scanPayPollTimer) {
+    clearInterval(scanPayPollTimer);
+    scanPayPollTimer = null;
+  }
+}
+
+function startDesktopScanPayPolling(payOrderNo: string) {
+  stopDesktopScanPayPolling();
+  scanPayPollTimer = setInterval(async () => {
+    try {
+      const st: any = await api.getPayOrderStatus(payOrderNo);
+      if (st.status === 'PAID') {
+        stopDesktopScanPayPolling();
+        activeScanPay.value = null;
+        scanPayDialogVisible.value = false;
+        ElMessage.success(`扫码收款成功！订单 ${st.order?.order_no} 已入账`);
+        resetPos();
+        await loadAll();
+      } else if (st.status === 'CANCELLED' || st.status === 'EXPIRED') {
+        stopDesktopScanPayPolling();
+        activeScanPay.value = null;
+        scanPayDialogVisible.value = false;
+        ElMessage.warning('扫码支付单已取消或超时');
+      }
+    } catch {
+      // ignore transient error
+    }
+  }, 2000);
+}
+
+async function confirmDesktopScanPay() {
+  if (!activeScanPay.value?.payOrderNo || confirmingScanPay.value) return;
+  confirmingScanPay.value = true;
+  try {
+    const res: any = await api.confirmPayOrder(activeScanPay.value.payOrderNo);
+    stopDesktopScanPayPolling();
+    activeScanPay.value = null;
+    scanPayDialogVisible.value = false;
+    ElMessage.success(`核销入账成功！订单 ${res.order?.order_no}`);
+    resetPos();
+    await loadAll();
+  } catch (e: any) {
+    ElMessage.error(e.message);
+  } finally {
+    confirmingScanPay.value = false;
+  }
+}
+
+async function submitDesktopAuthCodePay() {
+  if (!activeScanPay.value || confirmingScanPay.value) return;
+  const code = authCodeInput.value.trim();
+  if (!code) {
+    ElMessage.warning('请扫描或输入贵宾微信/支付宝付款码数字');
+    return;
+  }
+  confirmingScanPay.value = true;
+  try {
+    const prevNo = activeScanPay.value.payOrderNo;
+    const channel = activeScanPay.value.payChannel as 'WECHAT' | 'ALIPAY';
+    const orderPayload = activeScanPay.value.orderPayload;
+    const memberId = inspectedMember.value?.memberId;
+    const res: any = await api.createPayOrder({
+      memberId,
+      payChannel: channel,
+      payMode: 'AUTH_CODE',
+      authCode: code,
+      orderPayload,
+    });
+    if (prevNo && prevNo !== res.payOrderNo) {
+      api.cancelPayOrder(prevNo).catch(() => {});
+    }
+    if (res.status === 'PAID') {
+      stopDesktopScanPayPolling();
+      activeScanPay.value = null;
+      scanPayDialogVisible.value = false;
+      ElMessage.success(`被扫收款成功！订单 ${res.order?.order_no}`);
+      resetPos();
+      await loadAll();
+    } else {
+      activeScanPay.value = { ...res, orderPayload };
+      startDesktopScanPayPolling(res.payOrderNo);
+      ElMessage.info('已发起扣款，正在同步支付结果...');
+    }
+  } catch (e: any) {
+    ElMessage.error(e.message);
+  } finally {
+    confirmingScanPay.value = false;
+  }
+}
+
+function handleScanPayDialogClose() {
+  if (activeScanPay.value) {
+    cancelDesktopScanPay();
+  }
+}
+
+function cancelDesktopScanPay() {
+  stopDesktopScanPayPolling();
+  const payOrderNo = activeScanPay.value?.payOrderNo;
+  activeScanPay.value = null;
+  authCodeInput.value = '';
+  scanPayDialogVisible.value = false;
+  if (payOrderNo) {
+    api.cancelPayOrder(payOrderNo).catch(() => {});
   }
 }
 
@@ -445,5 +678,6 @@ async function handleRefund(row: any) {
 onMounted(loadAll);
 onUnmounted(() => {
   if (pollTimer) clearInterval(pollTimer);
+  stopDesktopScanPayPolling();
 });
 </script>

@@ -227,6 +227,7 @@ export async function seedDatabase(forceReset = false): Promise<void> {
 
   if (forceReset) {
     const tables = [
+      'payment_orders',
       'shift_settlements',
       'online_orders',
       'recharge_requests',

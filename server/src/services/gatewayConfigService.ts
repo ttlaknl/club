@@ -34,6 +34,7 @@ const DEFAULT_CONFIGS: Record<GatewayKey, { isEnabled: boolean; mode: string; co
       apiV3Key: '',
       privateKeyPem: '',
       notifyUrl: '',
+      staticQrUrl: '',
     },
   },
   ALIPAY: {
@@ -47,6 +48,7 @@ const DEFAULT_CONFIGS: Record<GatewayKey, { isEnabled: boolean; mode: string; co
       appPrivateKey: '',
       alipayPublicKey: '',
       notifyUrl: '',
+      staticQrUrl: '',
     },
   },
   SMS_GATEWAY: {

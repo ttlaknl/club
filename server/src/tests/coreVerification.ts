@@ -33,6 +33,13 @@ import {
   validateGatewayConfig,
 } from '../services/gatewayConfigService';
 import {
+  cancelScanPayOrder,
+  confirmManualScanPayOrder,
+  createScanPayOrder,
+  detectAuthCodeChannel,
+  getScanPayOrderStatus,
+} from '../services/paymentGatewayService';
+import {
   createShiftSettlement,
   getMemberCareAlerts,
   getShiftSettlementPreview,
@@ -641,6 +648,115 @@ async function runAllTests() {
     const retailProductsAfterSvc = await db.all<any>("SELECT * FROM products WHERE sku_code LIKE 'SVC-%' AND status = 'ACTIVE'");
     assert.strictEqual(retailProductsAfterSvc.length, 0, '系统服务锚点 SKU 必须保持隐藏状态，不得污染零售目录');
     console.log('   ✅ 餐饮、茶室、棋牌室特殊消费品项灵活性结算校验全部通过！\n');
+
+    // ------------------------------------------------------------------
+    // 测试 11：微信 / 支付宝扫码支付闭环（主扫收款码 + 被扫付款码 + 幂等防重复核销）
+    // ------------------------------------------------------------------
+    console.log('▶ [测试 11] 微信/支付宝扫码收银闭环（主扫二维码核销 + 被扫付款码结算）...');
+    // 重置回 SIMULATED 模式，避免沿用测试7写入的沙箱占位密钥
+    await saveGatewayConfig(
+      'WECHAT_PAY',
+      {
+        isEnabled: false,
+        mode: 'SIMULATED',
+        config: { staticQrUrl: '' },
+      },
+      '总经理',
+      'SUPER_ADMIN'
+    );
+    await saveGatewayConfig(
+      'ALIPAY',
+      {
+        isEnabled: false,
+        mode: 'SIMULATED',
+        config: { staticQrUrl: '' },
+      },
+      '总经理',
+      'SUPER_ADMIN'
+    );
+
+    assert.strictEqual(detectAuthCodeChannel('134567890123456789'), 'WECHAT', '微信18位付款码识别');
+    assert.strictEqual(detectAuthCodeChannel('281234567890123456'), 'ALIPAY', '支付宝付款码识别');
+    assert.strictEqual(detectAuthCodeChannel('999999'), null);
+
+    // 11.1 主扫创建待支付微信扫码单，并验证状态轮询与核销
+    const qrPay = await createScanPayOrder({
+      memberId: memberA,
+      payChannel: 'WECHAT',
+      payMode: 'NATIVE_QR',
+      operatorName: '扫码收银台测试',
+      orderPayload: {
+        orderType: 'POS_CONSUME',
+        payChannel: 'WECHAT',
+        pointsToUse: 0,
+        items: [{ productId: 1, quantity: 1, consumeMode: 'INTO_CUSTODY' }],
+      },
+    });
+    assert.strictEqual(qrPay.status, 'PENDING_SCAN');
+    assert.ok(String((qrPay as any).qrDataUrl).startsWith('data:image/png;base64,'), '必须生成可读收款二维码 DataURL');
+
+    const stBefore = await getScanPayOrderStatus((qrPay as any).payOrderNo);
+    assert.strictEqual(stBefore.status, 'PENDING');
+
+    const confirmedQr = await confirmManualScanPayOrder((qrPay as any).payOrderNo, '扫码收银台测试');
+    assert.strictEqual(confirmedQr.status, 'PAID');
+    assert.ok(confirmedQr.order?.order_no, '核销后必须关联真实消费订单');
+
+    // 幂等校验：同一笔已核销订单二次核销不得重复生成第二笔订单
+    const confirmedAgain = await confirmManualScanPayOrder((qrPay as any).payOrderNo, '扫码收银台测试');
+    assert.strictEqual(confirmedAgain.order?.id, confirmedQr.order?.id, '重复核销必须返回同一订单，禁止双扣');
+
+    const stAfter = await getScanPayOrderStatus((qrPay as any).payOrderNo);
+    assert.strictEqual(stAfter.status, 'PAID');
+    assert.strictEqual(stAfter.order?.id, confirmedQr.order?.id);
+
+    // 11.2 付款码渠道防混用 + 被扫即时入账 + 取消流程
+    await assert.rejects(
+      () =>
+        createScanPayOrder({
+          memberId: memberA,
+          payChannel: 'WECHAT',
+          payMode: 'AUTH_CODE',
+          authCode: '281234567890123456',
+          orderPayload: {
+            orderType: 'POS_CONSUME',
+            payChannel: 'WECHAT',
+            items: [{ productId: 1, quantity: 1, consumeMode: 'IN_STORE' }],
+          },
+        }),
+      /支付宝付款码/,
+      '用支付宝付款码刷微信通道必须明确拦截'
+    );
+
+    const alipayBarRes = await createScanPayOrder({
+      memberId: memberA,
+      payChannel: 'ALIPAY',
+      payMode: 'AUTH_CODE',
+      authCode: '281234567890123456',
+      operatorName: '扫码收银台测试',
+      orderPayload: {
+        orderType: 'POS_CONSUME',
+        payChannel: 'ALIPAY',
+        items: [{ productId: 2, quantity: 1, consumeMode: 'IN_STORE' }],
+      },
+    });
+    assert.strictEqual(alipayBarRes.status, 'PAID', '模拟网关下支付宝被扫应直接完成原子结账');
+    assert.ok((alipayBarRes as any).order?.order_no);
+
+    const cancelablePay = await createScanPayOrder({
+      memberId: memberA,
+      payChannel: 'ALIPAY',
+      payMode: 'NATIVE_QR',
+      orderPayload: {
+        orderType: 'POS_CONSUME',
+        payChannel: 'ALIPAY',
+        items: [{ productId: 2, quantity: 1, consumeMode: 'IN_STORE' }],
+      },
+    });
+    await cancelScanPayOrder((cancelablePay as any).payOrderNo);
+    const stCancelled = await getScanPayOrderStatus((cancelablePay as any).payOrderNo);
+    assert.strictEqual(stCancelled.status, 'CANCELLED');
+    console.log('   ✅ 微信/支付宝扫码支付闭环（主扫/被扫/幂等/防混用/取消）全部通过！\n');
 
     // ------------------------------------------------------------------
     // 最终步骤：清理自测过程中产生的临时数据，恢复生产环境纯净状态

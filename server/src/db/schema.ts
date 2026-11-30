@@ -573,6 +573,27 @@ export async function initSchema(): Promise<void> {
       created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
       INDEX idx_shift_date (shift_date)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+    -- 32. 微信 / 支付宝扫码收银预下单与支付状态流水表
+    CREATE TABLE IF NOT EXISTS payment_orders (
+      id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+      pay_order_no VARCHAR(64) NOT NULL UNIQUE,
+      member_id INT NOT NULL,
+      pay_channel VARCHAR(32) NOT NULL,
+      pay_mode VARCHAR(32) NOT NULL DEFAULT 'NATIVE_QR',
+      amount DOUBLE NOT NULL,
+      qr_content LONGTEXT NOT NULL,
+      gateway_mode VARCHAR(32) NOT NULL DEFAULT 'SIMULATED',
+      trade_no VARCHAR(128) NOT NULL DEFAULT '',
+      order_payload LONGTEXT NOT NULL,
+      status VARCHAR(32) NOT NULL DEFAULT 'PENDING',
+      order_id INT NULL,
+      operator_name VARCHAR(64) NOT NULL DEFAULT '收银执事',
+      paid_at DATETIME NULL,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_pay_orders_member (member_id, status),
+      CONSTRAINT fk_pay_orders_member FOREIGN KEY (member_id) REFERENCES members(id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
   `);
 
   // 兼容已存在旧表结构时的平滑补齐字段

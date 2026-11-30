@@ -12,6 +12,12 @@ import {
   scanDynamicCodeForOrder,
   verifyMemberPayPasswordStrict,
 } from '../services/orderService';
+import {
+  cancelScanPayOrder,
+  confirmManualScanPayOrder,
+  createScanPayOrder,
+  getScanPayOrderStatus,
+} from '../services/paymentGatewayService';
 import { getRuleForCategory } from '../services/referralService';
 import { generateBizNo } from '../utils/security';
 import {
@@ -493,6 +499,72 @@ posRouter.post(
     try {
       const { operatorName, reason } = req.body;
       res.json(await refundOrder(Number(req.params.id), operatorName || req.authUser?.name || '值班店长', reason));
+    } catch (err: any) {
+      res.status(400).json({ error: err.message });
+    }
+  })
+);
+
+// 微信 / 支付宝扫码收款预下单（支持主扫收款码与被扫付款码）
+posRouter.post(
+  '/pay-orders',
+  requireStaffPermission('pos', 'mobile_pos'),
+  asyncRoute(async (req, res) => {
+    try {
+      const { memberId, payChannel, payMode, authCode, orderPayload } = req.body;
+      const result = await createScanPayOrder({
+        memberId: Number(memberId),
+        payChannel,
+        payMode,
+        authCode,
+        orderPayload,
+        operatorName: req.authUser?.name || '收银执事',
+      });
+      res.json(result);
+    } catch (err: any) {
+      res.status(400).json({ error: err.message });
+    }
+  })
+);
+
+// 查询扫码支付单实时状态（实盘模式下同步主动向微信/支付宝查单）
+posRouter.get(
+  '/pay-orders/:payOrderNo/status',
+  requireStaffPermission('pos', 'mobile_pos'),
+  asyncRoute(async (req, res) => {
+    try {
+      res.json(await getScanPayOrderStatus(String(req.params.payOrderNo || '').trim()));
+    } catch (err: any) {
+      res.status(400).json({ error: err.message });
+    }
+  })
+);
+
+// 门店静态码 / 模拟模式下收银员确认客人已付款并核销入账
+posRouter.post(
+  '/pay-orders/:payOrderNo/confirm',
+  requireStaffPermission('pos', 'mobile_pos'),
+  asyncRoute(async (req, res) => {
+    try {
+      res.json(
+        await confirmManualScanPayOrder(
+          String(req.params.payOrderNo || '').trim(),
+          req.authUser?.name || '收银执事'
+        )
+      );
+    } catch (err: any) {
+      res.status(400).json({ error: err.message });
+    }
+  })
+);
+
+// 取消待支付扫码单
+posRouter.post(
+  '/pay-orders/:payOrderNo/cancel',
+  requireStaffPermission('pos', 'mobile_pos'),
+  asyncRoute(async (req, res) => {
+    try {
+      res.json(await cancelScanPayOrder(String(req.params.payOrderNo || '').trim()));
     } catch (err: any) {
       res.status(400).json({ error: err.message });
     }
