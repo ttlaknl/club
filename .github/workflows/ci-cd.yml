@@ -118,14 +118,15 @@ jobs:
           echo ">>> [1/5] 安全同步源码 ($BRANCH_NAME -> $DEPLOY_PATH，保留 .env / override / backups)"
           mkdir -p "$DEPLOY_PATH"
           cd "$DEPLOY_PATH"
+          git config --global --add safe.directory "$DEPLOY_PATH" || true
           if [ ! -d "$DEPLOY_PATH/.git" ]; then
             git init -b "$BRANCH_NAME"
             git remote add origin "$REPO_URL"
           else
             git remote set-url origin "$REPO_URL" || true
           fi
-          git fetch origin "$BRANCH_NAME"
-          git checkout -B "$BRANCH_NAME" "origin/$BRANCH_NAME"
+          git fetch --depth=1 origin "$BRANCH_NAME"
+          git checkout -f -B "$BRANCH_NAME" "origin/$BRANCH_NAME"
           git reset --hard "origin/$BRANCH_NAME"
 
           if [ "$DEPLOY_MODE" = "docker" ]; then
