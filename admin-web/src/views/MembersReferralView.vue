@@ -4,11 +4,11 @@
       <!-- Tab 1: 贵宾会籍名册与引荐关系管理 -->
       <el-tab-pane label="贵宾会籍名册与引荐绑定" name="members">
         <div style="display: flex; justify-content: space-between; margin-bottom: 16px; gap: 12px; flex-wrap: wrap">
-          <div style="display: flex; gap: 10px; align-items: center">
+          <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap; flex: 1; min-width: 0">
             <el-input
               v-model="searchQ"
               placeholder="输入姓名 / 会籍号 / 手机尾号3位或完整号码检索"
-              style="width: 340px"
+              style="width: 100%; max-width: 340px"
               clearable
               @keyup.enter="loadMembers"
             />
@@ -279,6 +279,7 @@ const referralTree = ref<any[]>([]);
 const configs = ref<any[]>([]);
 const transfers = ref<any[]>([]);
 const auditLogs = ref<any[]>([]);
+const clientPortalUrl = ref('');
 
 const currentMember = ref<any>(null);
 const rechargeDialog = ref(false);
@@ -299,18 +300,20 @@ async function loadMembers() {
 }
 
 async function loadAll() {
-  const [m, t, c, tr, al] = await Promise.all([
+  const [m, t, c, tr, al, cs] = await Promise.all([
     api.getMembers(searchQ.value),
     api.getReferralTree(),
     api.getReferralConfigs(),
     api.getTransfers(),
     api.getAuditLogs(),
+    api.getClubSettings().catch(() => null),
   ]);
   members.value = m as any;
   referralTree.value = t as any;
   configs.value = c as any;
   transfers.value = tr as any;
   auditLogs.value = al as any;
+  clientPortalUrl.value = String((cs as any)?.client_portal_url || '').trim();
 }
 
 function openBindReferrer(row: any) {
@@ -333,8 +336,22 @@ async function submitBindReferrer() {
   }
 }
 
+function resolveClientOrigin(): string {
+  if (clientPortalUrl.value) {
+    return clientPortalUrl.value.replace(/\/+$/, '');
+  }
+  const { protocol, hostname, port } = window.location;
+  const portMap: Record<string, string> = {
+    '8080': '8081',
+    '8443': '8444',
+    '5173': '5174',
+  };
+  const mappedPort = portMap[port] || port;
+  return `${protocol}//${hostname}${mappedPort ? `:${mappedPort}` : ''}`;
+}
+
 function copyMemberInviteLink(row: any) {
-  const link = `http://localhost:5174/?invite=${encodeURIComponent(row.memberNo)}`;
+  const link = `${resolveClientOrigin()}/?invite=${encodeURIComponent(row.memberNo)}`;
   if (navigator.clipboard) {
     navigator.clipboard.writeText(link);
   }

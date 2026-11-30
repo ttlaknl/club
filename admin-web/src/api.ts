@@ -68,9 +68,13 @@ export const api = {
   getTransfers: (): Promise<any[]> => http.get('/admin/transfers') as any,
   getAuditLogs: (): Promise<any[]> => http.get('/admin/audit-logs') as any,
 
-  // 预订排期 & 候补 & 推送/短信日志
+  // 预订排期 & 房间编制管理 & 候补 & 推送/短信日志
   getAvailability: (date: string): Promise<any> =>
     http.get('/bookings/availability', { params: { date } }) as any,
+  getVenues: (): Promise<any[]> => http.get('/bookings/venues') as any,
+  createVenue: (data: any): Promise<any> => http.post('/bookings/venues', data) as any,
+  updateVenue: (id: number, data: any): Promise<any> => http.put(`/bookings/venues/${id}`, data) as any,
+  deleteVenue: (id: number): Promise<any> => http.delete(`/bookings/venues/${id}`) as any,
   getBookings: (params?: string | { date?: string; memberId?: number; status?: string }): Promise<any[]> =>
     http.get('/bookings', {
       params: typeof params === 'string' ? { date: params } : params,
@@ -92,6 +96,7 @@ export const api = {
   createProduct: (data: any): Promise<any> => http.post('/pos/products', data) as any,
   updateProduct: (id: number, data: any): Promise<any> => http.put(`/pos/products/${id}`, data) as any,
   previewOrder: (data: any): Promise<any> => http.post('/pos/preview', data) as any,
+  createOrder: (data: any): Promise<any> => http.post('/pos/orders', data) as any,
   inspectMemberCode: (data: { dynamicToken?: string; memberQuery?: string }): Promise<any> =>
     http.post('/pos/inspect-code', data) as any,
   mobileDeposit: (data: any): Promise<any> => http.post('/pos/mobile-deposit', data) as any,
@@ -118,9 +123,14 @@ export const api = {
   getCustodyAlerts: (days = 30): Promise<any> =>
     http.get('/custody/alerts', { params: { days } }) as any,
 
-  // 1. 店名与会所品牌自定义设置
+  // 1. 店名与会所品牌自定义设置 & 支付短信网关配置
   getClubSettings: (): Promise<any> => http.get('/admin/settings') as any,
   updateClubSettings: (data: any): Promise<any> => http.put('/admin/settings', data) as any,
+  getGatewayConfigs: (): Promise<any> => http.get('/admin/gateways') as any,
+  updateGatewayConfig: (key: string, data: any): Promise<any> =>
+    http.put(`/admin/gateways/${key}`, data) as any,
+  validateGatewayConfig: (key: string): Promise<any> =>
+    http.post(`/admin/gateways/${key}/validate`) as any,
 
   // 2. 多级角色与员工账号权限管理
   getRoles: (): Promise<any[]> => http.get('/admin/roles') as any,
@@ -138,6 +148,27 @@ export const api = {
     http.put(`/admin/campaigns/${id}`, data) as any,
   deleteCampaign: (id: number): Promise<any> =>
     http.delete(`/admin/campaigns/${id}`) as any,
+
+  // 5. 线上储值审核、线上购藏审核、日结交接班对账 & 沉睡贵宾关怀预警
+  getRechargeRequests: (status?: string): Promise<any[]> =>
+    http.get('/admin/recharge-requests', { params: { status } }) as any,
+  confirmRechargeRequest: (id: number, data?: { operatorName?: string }): Promise<any> =>
+    http.post(`/admin/recharge-requests/${id}/confirm`, data || {}) as any,
+  rejectRechargeRequest: (id: number, data?: { reason?: string }): Promise<any> =>
+    http.post(`/admin/recharge-requests/${id}/reject`, data || {}) as any,
+  getOnlineOrders: (status?: string): Promise<any[]> =>
+    http.get('/admin/online-orders', { params: { status } }) as any,
+  confirmOnlineOrder: (id: number, data?: { operatorName?: string }): Promise<any> =>
+    http.post(`/admin/online-orders/${id}/confirm`, data || {}) as any,
+  rejectOnlineOrder: (id: number, data?: { reason?: string }): Promise<any> =>
+    http.post(`/admin/online-orders/${id}/reject`, data || {}) as any,
+  getShiftSettlementPreview: (date?: string): Promise<any> =>
+    http.get('/admin/shift-settlements/preview', { params: { date } }) as any,
+  getShiftSettlements: (): Promise<any[]> => http.get('/admin/shift-settlements') as any,
+  createShiftSettlement: (data: { shiftDate?: string; remark?: string }): Promise<any> =>
+    http.post('/admin/shift-settlements', data) as any,
+  getCareAlerts: (days = 30): Promise<any> =>
+    http.get('/admin/care-alerts', { params: { days } }) as any,
 
   // 5. 库存台账与盘点管理
   getInventoryOverview: (): Promise<any> => http.get('/admin/inventory/overview') as any,

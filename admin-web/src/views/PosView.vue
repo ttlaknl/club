@@ -13,12 +13,13 @@
                 <el-radio-button value="WINE">传世佳酿</el-radio-button>
                 <el-radio-button value="CIGAR">古巴雪茄</el-radio-button>
                 <el-radio-button value="DINING">定制私宴</el-radio-button>
+                <el-radio-button value="TEAROOM">茶室雅叙</el-radio-button>
                 <el-radio-button value="MAHJONG">棋牌茗局</el-radio-button>
               </el-radio-group>
             </div>
           </template>
 
-          <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px">
+          <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px">
             <div
               v-for="p in filteredProducts"
               :key="p.id"

@@ -17,11 +17,19 @@
     <div v-if="subTab === 'wineTea'">
       <div class="lacquer-card" v-if="!overview.custodies?.length">
         <div style="text-align: center; color: var(--ink-muted); font-size: 13px; padding: 20px 0">
-          阁下名下暂无寄存酒品或茶品
+          <div>阁下名下暂无寄存酒品或茶品</div>
+          <button
+            class="btn-brass"
+            style="margin-top: 12px; padding: 7px 16px; font-size: 12px"
+            @click="emit('navigate', 'home')"
+          >
+            前往雅集选购佳酿名茶 →
+          </button>
         </div>
       </div>
 
-      <div class="lacquer-card" v-for="c in overview.custodies" :key="c.id">
+      <div class="vault-cards-grid" v-if="overview.custodies?.length">
+        <div class="lacquer-card" v-for="c in overview.custodies" :key="c.id">
         <div style="display: flex; justify-content: space-between; align-items: flex-start">
           <div>
             <span class="brass-badge" style="margin-bottom: 6px">
@@ -57,6 +65,7 @@
             <span>适饮/保管期至 {{ c.expire_date }}</span>
           </div>
         </div>
+        </div>
       </div>
 
       <!-- 存取核销历史 -->
@@ -85,7 +94,21 @@
 
     <!-- 2. 雪茄寄养 & 侍茄品鉴手账 -->
     <div v-if="subTab === 'cigar'">
-      <div class="lacquer-card" v-for="cg in overview.cigars" :key="cg.id">
+      <div class="lacquer-card" v-if="!overview.cigars?.length">
+        <div style="text-align: center; color: var(--ink-muted); font-size: 13px; padding: 18px 0">
+          <div>暂未登记雪茄恒温柜寄养记录</div>
+          <button
+            class="btn-brass"
+            style="margin-top: 12px; padding: 7px 16px; font-size: 12px"
+            @click="emit('navigate', 'home')"
+          >
+            前往雅集选购雪茄入柜 →
+          </button>
+        </div>
+      </div>
+
+      <div class="vault-cards-grid" v-if="overview.cigars?.length">
+        <div class="lacquer-card" v-for="cg in overview.cigars" :key="cg.id">
         <div style="display: flex; justify-content: space-between; align-items: flex-start">
           <div>
             <span class="brass-badge">{{ cg.humidor_code }} · {{ cg.slot_no }}</span>
@@ -134,6 +157,7 @@
             </div>
           </div>
         </div>
+        </div>
       </div>
 
       <!-- 宣纸质感：侍茄品鉴手账 -->
@@ -161,7 +185,7 @@
             style="background: #fff; color: #1a1713; margin-bottom: 8px"
             placeholder="雪茄款式（如 Cohiba Siglo VI）"
           />
-          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px">
+          <div class="form-two-col" style="margin-bottom: 8px">
             <select v-model="noteForm.cutType" class="field-input" style="background: #fff; color: #1a1713">
               <option value="平剪">剪口：双刃平剪</option>
               <option value="V剪">剪口：深V楔形剪</option>
@@ -221,6 +245,60 @@
 
     <!-- 3. 历次购酒购茶消费全档案 -->
     <div v-if="subTab === 'history'">
+      <!-- 线上购藏待核单 -->
+      <div class="lacquer-card" v-if="overview.onlineOrders?.length">
+        <div class="section-header">
+          <span class="section-title-cn">线上购藏支付单</span>
+          <span class="section-sub-en">ONLINE ORDERS</span>
+        </div>
+        <div
+          v-for="oo in overview.onlineOrders"
+          :key="oo.id"
+          style="padding: 12px 0; border-bottom: 1px solid rgba(197, 160, 89, 0.1)"
+        >
+          <div style="display: flex; justify-content: space-between; align-items: baseline; gap: 8px">
+            <span style="font-family: var(--font-serif); font-size: 13.5px; font-weight: 600; color: var(--ink-light)">
+              {{ (oo.items || []).map((i: any) => `${i.productName} × ${i.quantity}`).join('、') || oo.online_order_no }}
+            </span>
+            <span style="font-family: var(--font-num); font-size: 14px; font-weight: 600; color: var(--brass-light)">
+              ¥{{ Number(oo.payable_amount || 0).toLocaleString() }}
+            </span>
+          </div>
+          <div style="display: flex; justify-content: space-between; align-items: center; font-size: 11px; color: var(--ink-secondary); margin-top: 5px; gap: 8px; flex-wrap: wrap">
+            <span>
+              单号 {{ oo.online_order_no }} · {{ oo.pay_channel === 'WECHAT' ? '微信支付' : oo.pay_channel === 'ALIPAY' ? '支付宝' : oo.pay_channel }}
+              · {{ oo.created_at?.slice(0, 16) }}
+            </span>
+            <div style="display: flex; align-items: center; gap: 8px">
+              <span
+                class="brass-badge"
+                :style="{
+                  color: oo.status === 'CONFIRMED' ? '#7ab88f' : oo.status === 'PENDING' ? 'var(--brass-light)' : '#d96b5c',
+                }"
+              >
+                {{
+                  oo.status === 'PENDING'
+                    ? '待核实收款'
+                    : oo.status === 'CONFIRMED'
+                    ? `已入账 (${oo.settled_order_no || '已成单'})`
+                    : oo.status === 'CANCELLED'
+                    ? '已取消'
+                    : '已驳回'
+                }}
+              </span>
+              <button
+                v-if="oo.status === 'PENDING'"
+                class="btn-ghost"
+                style="padding: 2px 8px; font-size: 10px; color: #d96b5c"
+                @click="cancelPendingOnlineOrder(oo)"
+              >
+                取消
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <div class="lacquer-card">
         <div class="section-header">
           <span class="section-title-cn">历次购酒 · 购茶 · 雪茄台账</span>
@@ -259,7 +337,7 @@ import { ref } from 'vue';
 import { clientApi } from '../api';
 
 const props = defineProps<{ member: any; overview: any }>();
-const emit = defineEmits(['refresh', 'toast']);
+const emit = defineEmits(['refresh', 'toast', 'navigate']);
 
 const subTab = ref<'wineTea' | 'cigar' | 'history'>('wineTea');
 const showNoteForm = ref(false);
@@ -297,5 +375,16 @@ async function submitNote() {
   noteForm.value.pairingDrink = '';
   noteForm.value.reviewContent = '';
   emit('refresh');
+}
+
+async function cancelPendingOnlineOrder(oo: any) {
+  if (!confirm(`确认取消待支付线上购藏单 ${oo.online_order_no}？`)) return;
+  try {
+    await clientApi.cancelOnlineOrder(oo.id);
+    emit('toast', '已取消该线上购藏单');
+    emit('refresh');
+  } catch (err: any) {
+    alert(err.message || '取消失败');
+  }
 }
 </script>

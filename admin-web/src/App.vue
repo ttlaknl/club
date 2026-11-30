@@ -22,25 +22,38 @@
         </div>
       </div>
 
-      <el-form label-position="top" @submit.prevent="handleLogin">
-        <el-form-item label="登录账号">
+      <div class="login-form">
+        <div class="login-field">
+          <label class="login-field-label">登录账号</label>
           <el-input
             v-model="loginForm.username"
+            name="club_admin_user"
+            autocomplete="off"
+            autocapitalize="none"
+            autocorrect="off"
+            spellcheck="false"
+            enterkeyhint="next"
             placeholder="请输入管理后台账号"
             clearable
-            @keyup.enter="handleLogin"
+            @keydown.enter.prevent="focusPasswordInput"
           />
-        </el-form-item>
-        <el-form-item label="安全密令">
+        </div>
+        <div class="login-field">
+          <label class="login-field-label">安全密令</label>
           <el-input
+            ref="passwordInputRef"
             v-model="loginForm.password"
+            name="club_admin_pass"
             type="password"
+            autocomplete="off"
+            enterkeyhint="done"
             show-password
             placeholder="请输入登录密令"
-            @keyup.enter="handleLogin"
+            @keydown.enter.prevent="handleLogin"
           />
-        </el-form-item>
+        </div>
         <el-button
+          native-type="button"
           type="primary"
           style="width: 100%; height: 42px; margin-top: 10px; font-weight: 600; letter-spacing: 2px"
           :loading="loggingIn"
@@ -48,13 +61,25 @@
         >
           验证令牌并进入内务台
         </el-button>
-      </el-form>
+      </div>
     </div>
+  </div>
+
+  <!-- 手机收银直达模式：直接进入真实手机收银界面（全屏免侧栏） -->
+  <div v-else-if="activeMenu === 'mobile_pos' && hasPerm('mobile_pos')">
+    <MobilePosView
+      :staff="staff"
+      :club-settings="clubSettings"
+      :can-return-admin="canReturnAdmin"
+      @back-admin="exitMobilePos"
+      @open-password="pwdDialogVisible = true"
+      @logout="handleLogout"
+    />
   </div>
 
   <!-- 主控台骨架 -->
   <div v-else class="club-layout">
-    <!-- 左侧乌木烫金导航 -->
+    <!-- 左侧乌木烫金导航（桌面端常驻） -->
     <aside class="club-sidebar">
       <div class="brand-box">
         <div class="brand-emblem">
@@ -77,7 +102,7 @@
           :key="item.key"
           class="nav-item"
           :class="{ active: activeMenu === item.key }"
-          @click="activeMenu = item.key"
+          @click="selectMenu(item.key)"
         >
           <div>
             <span class="nav-num">{{ item.num }}</span>
@@ -94,10 +119,69 @@
       </div>
     </aside>
 
+    <!-- 移动端抽屉导航 -->
+    <el-drawer
+      v-model="mobileNavOpen"
+      direction="ltr"
+      size="250px"
+      :with-header="false"
+      class="mobile-nav-drawer"
+    >
+      <aside class="club-sidebar">
+        <div class="brand-box">
+          <div class="brand-emblem">
+            <img
+              v-if="clubSettings.logo_url"
+              :src="clubSettings.logo_url"
+              alt="logo"
+            />
+            <span v-else>{{ clubSettings.logo_text || '瀾' }}</span>
+          </div>
+          <div style="min-width: 0; flex: 1">
+            <div class="brand-title">{{ clubSettings.club_name || '瀾庭' }} · 内务</div>
+            <span class="brand-sub">{{ clubSettings.club_subtitle || 'PRIVATE MANOR' }}</span>
+          </div>
+        </div>
+
+        <nav class="nav-list">
+          <div
+            v-for="item in visibleMenuItems"
+            :key="item.key"
+            class="nav-item"
+            :class="{ active: activeMenu === item.key }"
+            @click="selectMenu(item.key)"
+          >
+            <div>
+              <span class="nav-num">{{ item.num }}</span>
+              <span>{{ item.label }}</span>
+            </div>
+            <span class="nav-sub">{{ item.en }}</span>
+          </div>
+        </nav>
+
+        <div class="sidebar-footer">
+          <div>当前登录：{{ staff.name }}</div>
+          <div>所属岗位：{{ staff.roleName }}</div>
+          <div style="margin-top: 8px; display: flex; gap: 6px">
+            <el-button size="small" plain @click="mobileNavOpen = false; pwdDialogVisible = true">修改密码</el-button>
+            <el-button size="small" type="danger" plain @click="mobileNavOpen = false; handleLogout()">退出</el-button>
+          </div>
+        </div>
+      </aside>
+    </el-drawer>
+
     <!-- 右侧宣纸主工作区 -->
     <section class="club-main">
       <header class="club-topbar">
         <div class="topbar-title">
+          <button
+            type="button"
+            class="mobile-menu-btn"
+            aria-label="打开导航菜单"
+            @click="mobileNavOpen = true"
+          >
+            ☰
+          </button>
           <h2>{{ currentMenuObj?.title }}</h2>
           <span>{{ currentMenuObj?.subtitle }}</span>
         </div>
@@ -117,7 +201,6 @@
         <DashboardView v-if="activeMenu === 'dashboard' && hasPerm('dashboard')" />
         <BookingView v-else-if="activeMenu === 'bookings' && hasPerm('bookings')" />
         <PosView v-else-if="activeMenu === 'pos' && hasPerm('pos')" />
-        <MobilePosView v-else-if="activeMenu === 'mobile_pos' && hasPerm('mobile_pos')" />
         <CustodyView v-else-if="activeMenu === 'custody' && hasPerm('custody')" />
         <MembersReferralView
           v-else-if="activeMenu === 'members' && hasPerm('members')"
@@ -133,30 +216,30 @@
         />
       </main>
     </section>
-
-    <!-- 员工修改本人登录密码弹窗 -->
-    <el-dialog v-model="pwdDialogVisible" title="修改本人登录密码" width="420px">
-      <el-form label-width="100px">
-        <el-form-item label="当前密码">
-          <el-input v-model="pwdForm.oldPassword" type="password" show-password placeholder="请输入当前登录密码" />
-        </el-form-item>
-        <el-form-item label="新登录密码">
-          <el-input v-model="pwdForm.newPassword" type="password" show-password placeholder="至少6位字符" />
-        </el-form-item>
-        <el-form-item label="确认新密码">
-          <el-input v-model="pwdForm.confirmPassword" type="password" show-password placeholder="再次输入新密码" />
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="pwdDialogVisible = false">取消</el-button>
-        <el-button type="primary" @click="submitChangePassword">确认修改</el-button>
-      </template>
-    </el-dialog>
   </div>
+
+  <!-- 员工修改本人登录密码弹窗（全局复用） -->
+  <el-dialog v-if="staff" v-model="pwdDialogVisible" title="修改本人登录密码" width="420px">
+    <el-form label-width="100px">
+      <el-form-item label="当前密码">
+        <el-input v-model="pwdForm.oldPassword" type="password" show-password placeholder="请输入当前登录密码" />
+      </el-form-item>
+      <el-form-item label="新登录密码">
+        <el-input v-model="pwdForm.newPassword" type="password" show-password placeholder="至少6位字符" />
+      </el-form-item>
+      <el-form-item label="确认新密码">
+        <el-input v-model="pwdForm.confirmPassword" type="password" show-password placeholder="再次输入新密码" />
+      </el-form-item>
+    </el-form>
+    <template #footer>
+      <el-button @click="pwdDialogVisible = false">取消</el-button>
+      <el-button type="primary" @click="submitChangePassword">确认修改</el-button>
+    </template>
+  </el-dialog>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import { api, ADMIN_STAFF_KEY, ADMIN_TOKEN_KEY } from './api';
 import DashboardView from './views/DashboardView.vue';
@@ -172,6 +255,11 @@ import SettingsRbacView from './views/SettingsRbacView.vue';
 const staff = ref<any>(null);
 const loggingIn = ref(false);
 const loginForm = ref({ username: '', password: '' });
+const passwordInputRef = ref<any>(null);
+
+function focusPasswordInput() {
+  passwordInputRef.value?.focus?.();
+}
 
 const pwdDialogVisible = ref(false);
 const pwdForm = ref({ oldPassword: '', newPassword: '', confirmPassword: '' });
@@ -184,7 +272,24 @@ const clubSettings = ref<any>({
   logo_url: '',
 });
 
-const activeMenu = ref('dashboard');
+const activeMenu = ref(resolveInitialMenu());
+const mobileNavOpen = ref(false);
+
+function resolveInitialMenu(): string {
+  const hash = window.location.hash.toLowerCase();
+  const params = new URLSearchParams(window.location.search);
+  const tabParam = (params.get('tab') || params.get('mode') || '').toLowerCase();
+  if (
+    hash.includes('mobile-pos') ||
+    hash.includes('mobile_pos') ||
+    window.location.pathname.toLowerCase().includes('mobile-pos') ||
+    tabParam === 'mobile-pos' ||
+    tabParam === 'mobile_pos'
+  ) {
+    return 'mobile_pos';
+  }
+  return 'dashboard';
+}
 
 const menuItems = [
   {
@@ -200,8 +305,8 @@ const menuItems = [
     num: '贰',
     label: '席位排房',
     en: 'BOOKING',
-    title: '壹桌私宴与两席茗战 · 排房控台',
-    subtitle: '执行「私宴须提前1天预订」及「1号厅餐麻连带互斥锁」，关联主厨忌口谱',
+    title: '私宴包厢与棋牌席位 · 排房控台',
+    subtitle: '执行「私宴提前预订校验」及「餐饮棋牌连带互斥锁」，关联主厨忌口谱',
   },
   {
     key: 'pos',
@@ -270,9 +375,30 @@ function hasPerm(key: string): boolean {
 
 const visibleMenuItems = computed(() => menuItems.filter((m) => hasPerm(m.key)));
 
+const canReturnAdmin = computed(() => visibleMenuItems.value.some((m) => m.key !== 'mobile_pos'));
+
 const currentMenuObj = computed(
   () => visibleMenuItems.value.find((m) => m.key === activeMenu.value) || visibleMenuItems.value[0]
 );
+
+function selectMenu(key: string) {
+  activeMenu.value = key;
+  mobileNavOpen.value = false;
+  if (key === 'mobile_pos') {
+    if (window.location.hash !== '#/mobile-pos') {
+      window.location.hash = '#/mobile-pos';
+    }
+  } else if (window.location.hash.toLowerCase().includes('mobile')) {
+    history.replaceState(null, '', window.location.pathname + window.location.search);
+  }
+}
+
+function exitMobilePos() {
+  const target = visibleMenuItems.value.find((m) => m.key !== 'mobile_pos');
+  if (target) {
+    selectMenu(target.key);
+  }
+}
 
 function ensureValidActiveMenu() {
   if (!hasPerm(activeMenu.value) && visibleMenuItems.value.length > 0) {
@@ -358,11 +484,25 @@ async function refreshCurrentStaffProfile() {
   }
 }
 
+function handleHashChange() {
+  const next = resolveInitialMenu();
+  if (hasPerm(next)) {
+    activeMenu.value = next;
+  } else if (activeMenu.value === 'mobile_pos') {
+    ensureValidActiveMenu();
+  }
+}
+
 onMounted(async () => {
+  window.addEventListener('hashchange', handleHashChange);
   await loadClubSettings();
   const savedToken = localStorage.getItem(ADMIN_TOKEN_KEY);
   if (savedToken) {
     await refreshCurrentStaffProfile();
   }
+});
+
+onUnmounted(() => {
+  window.removeEventListener('hashchange', handleHashChange);
 });
 </script>

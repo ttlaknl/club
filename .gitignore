@@ -7,8 +7,9 @@ dist/
 **/dist/
 build/
 
-# Runtime SQLite database & local data
+# Runtime SQLite database & local data / backups
 server/data/
+backups/
 *.db
 *.db-shm
 *.db-wal

@@ -1,35 +1,44 @@
 <template>
   <div>
     <!-- 图一移入个人中心：传世黑金会籍主卡（不展示手机号码） -->
-    <div class="heirloom-card">
-      <div style="display: flex; justify-content: space-between; align-items: flex-start">
-        <div>
-          <div style="display: flex; align-items: center; gap: 8px">
-            <span class="seal-badge">{{ member.level === 'BLACK' ? '黑金创始' : '尊享金卡' }}</span>
-            <span style="font-family: var(--font-num); font-size: 11px; letter-spacing: 2px; color: var(--brass)">
-              NO. {{ member.memberNo }}
-            </span>
-          </div>
-          <div
+    <div class="heirloom-card" :data-watermark="clubSettings?.club_name || '瀾庭'">
+      <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px">
+        <div style="display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1">
+          <span class="seal-badge">{{ member.level === 'BLACK' ? '黑金创始' : '尊享金卡' }}</span>
+          <span
             style="
-              font-family: var(--font-serif);
-              font-size: 22px;
-              font-weight: 600;
-              color: var(--ink-light);
-              margin-top: 10px;
-              letter-spacing: 2px;
+              font-family: var(--font-num);
+              font-size: 11px;
+              letter-spacing: 1.5px;
+              color: var(--brass);
+              white-space: nowrap;
+              overflow: hidden;
+              text-overflow: ellipsis;
             "
           >
-            {{ member.name }}
-            <span style="font-size: 12px; font-weight: 400; color: var(--ink-secondary); margin-left: 6px">
-              {{ profileForm.honorific || '阁下' }}
-            </span>
-          </div>
+            NO. {{ member.memberNo }}
+          </span>
         </div>
 
-        <button class="btn-ghost" style="padding: 7px 12px; font-size: 11px" @click="$emit('open-qr')">
+        <button class="btn-ghost" style="padding: 6px 10px; font-size: 11px" @click="$emit('open-qr')">
           出示动态会员码
         </button>
+      </div>
+
+      <div
+        style="
+          font-family: var(--font-serif);
+          font-size: 22px;
+          font-weight: 600;
+          color: var(--ink-light);
+          margin-top: 12px;
+          letter-spacing: 2px;
+        "
+      >
+        {{ member.name }}
+        <span style="font-size: 12px; font-weight: 400; color: var(--ink-secondary); margin-left: 6px">
+          {{ profileForm.honorific || '阁下' }}
+        </span>
       </div>
 
       <!-- 资产核心指标 -->
@@ -70,8 +79,10 @@
           padding-top: 12px;
           border-top: 1px dashed rgba(197, 160, 89, 0.14);
           display: flex;
+          flex-wrap: wrap;
           justify-content: space-between;
           align-items: center;
+          gap: 10px;
         "
       >
         <span style="font-size: 11px; color: var(--ink-secondary)">
@@ -97,7 +108,7 @@
     </div>
 
     <!-- 个人中心五大模块分栏 -->
-    <div class="segmented-bar" style="grid-template-columns: repeat(5, 1fr); margin-top: 16px">
+    <div class="segmented-bar profile-subtabs" style="margin-top: 16px">
       <div class="segment-item" :class="{ active: panel === 'recharge' }" @click="panel = 'recharge'">
         储值账单
       </div>
@@ -123,7 +134,7 @@
           <span class="section-sub-en">MEMBER TOP-UP</span>
         </div>
 
-        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 14px">
+        <div class="recharge-tiers-grid">
           <div
             v-for="tier in rechargeTiers"
             :key="tier.principal"
@@ -175,7 +186,7 @@
         <!-- 支付渠道 -->
         <div style="margin-bottom: 16px">
           <span class="field-label">选择支付通道</span>
-          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px">
+          <div class="form-two-col">
             <div
               @click="payChannel = 'WECHAT'"
               style="padding: 10px 12px; border-radius: 6px; cursor: pointer; border: 1px solid; text-align: center; font-size: 12px"
@@ -184,7 +195,7 @@
                 color: payChannel === 'WECHAT' ? 'var(--brass-light)' : 'var(--ink-secondary)',
               }"
             >
-              微信渠道（挂账/记账确认）
+              {{ gatewayStatus.wechatPay?.ready ? `微信支付 (${gatewayStatus.wechatPay.mode})` : '微信渠道（挂账/记账）' }}
             </div>
             <div
               @click="payChannel = 'ALIPAY'"
@@ -194,18 +205,57 @@
                 color: payChannel === 'ALIPAY' ? 'var(--brass-light)' : 'var(--ink-secondary)',
               }"
             >
-              支付宝渠道（挂账/记账确认）
+              {{ gatewayStatus.alipay?.ready ? `支付宝 (${gatewayStatus.alipay.mode})` : '支付宝渠道（挂账/记账）' }}
             </div>
           </div>
           <div style="font-size: 10.5px; color: var(--ink-muted); margin-top: 6px">
-            注：线上自动扣款需配置微信/支付宝正式商户号，当前点击确认仅记录会所储值账单并派发活动礼遇。
+            <template v-if="payChannel === 'WECHAT' && gatewayStatus.wechatPay?.ready">
+              后台已配置微信支付商户参数（{{ gatewayStatus.wechatPay.mode }}）。
+            </template>
+            <template v-else-if="payChannel === 'ALIPAY' && gatewayStatus.alipay?.ready">
+              后台已配置支付宝商户参数（{{ gatewayStatus.alipay.mode }}）。
+            </template>
+            <template v-else>
+              注：提交后将生成待核销储值申请单，由会所财务/收银确认收款或接入正式商户回调后即时入账。
+            </template>
           </div>
         </div>
 
         <button class="btn-brass" style="width: 100%; padding: 13px" @click="submitRecharge">
-          确认储值 ¥{{ effectivePrincipal.toLocaleString() }}
-          <span v-if="effectiveBonus > 0">（立得 ¥{{ (effectivePrincipal + effectiveBonus).toLocaleString() }}）</span>
+          提交储值申请 ¥{{ effectivePrincipal.toLocaleString() }}
+          <span v-if="effectiveBonus > 0">（到账预计立得 ¥{{ (effectivePrincipal + effectiveBonus).toLocaleString() }}）</span>
         </button>
+      </div>
+
+      <!-- 储值申请进度 -->
+      <div v-if="overview.rechargeRequests?.length" class="lacquer-card">
+        <div class="section-header">
+          <span class="section-title-cn">线上储值申请进度</span>
+          <span class="section-sub-en">TOP-UP REQUESTS</span>
+        </div>
+        <div
+          v-for="r in overview.rechargeRequests"
+          :key="r.id"
+          style="padding: 9px 0; border-bottom: 1px solid rgba(197, 160, 89, 0.08); display: flex; justify-content: space-between; align-items: center"
+        >
+          <div>
+            <div style="font-size: 13px; color: var(--ink-light)">
+              ¥{{ Number(r.principal_amount).toLocaleString() }}（{{ r.payment_channel }}）
+            </div>
+            <div style="font-size: 11px; color: var(--ink-muted); margin-top: 2px">
+              {{ r.request_no }} · {{ r.created_at }}
+            </div>
+          </div>
+          <span
+            class="seal-badge"
+            :style="{
+              background: r.status === 'CONFIRMED' ? 'rgba(74,185,118,0.2)' : r.status === 'REJECTED' ? 'rgba(224,108,96,0.2)' : 'rgba(197,160,89,0.2)',
+              color: r.status === 'CONFIRMED' ? '#9de0b6' : r.status === 'REJECTED' ? '#e06c60' : 'var(--brass-light)',
+            }"
+          >
+            {{ r.status === 'CONFIRMED' ? '已入账' : r.status === 'REJECTED' ? '已驳回' : '待核对' }}
+          </span>
+        </div>
       </div>
 
       <!-- 储值与消费资金流水 -->
@@ -245,7 +295,7 @@
       <div class="parchment-card" style="margin-top: 14px; position: relative; overflow: hidden">
         <div style="display: flex; justify-content: space-between; align-items: flex-start">
           <div>
-            <span class="seal-badge">澜庭雅集 · 引荐令</span>
+            <span class="seal-badge">{{ clubSettings?.club_name || '会所' }}雅集 · 引荐令</span>
             <div style="font-family: var(--font-serif); font-size: 18px; font-weight: 700; color: #1a1713; margin-top: 10px; letter-spacing: 1.5px">
               专属引荐链接与礼遇积分
             </div>
@@ -358,7 +408,11 @@
           </template>
         </div>
 
-        <div v-if="exchangeTargetProduct" style="margin-bottom: 12px; padding: 12px; border-radius: 8px; background: #1a150f; border: 1px solid var(--brass)">
+        <form
+          v-if="exchangeTargetProduct"
+          style="margin-bottom: 12px; padding: 12px; border-radius: 8px; background: #1a150f; border: 1px solid var(--brass)"
+          @submit.prevent="confirmExchangeProduct"
+        >
           <div style="font-size: 12px; color: var(--brass-light); margin-bottom: 6px">
             核验兑领「{{ exchangeTargetProduct.name }}」（消耗 {{ exchangeTargetProduct.points_price }} 积分）
           </div>
@@ -366,17 +420,18 @@
             v-model="exchangePayPwd"
             type="password"
             maxlength="6"
+            autocomplete="off"
             class="field-input"
             placeholder="请输入6位支付密码确认兑领"
             style="margin-bottom: 8px"
           />
           <div style="display: flex; gap: 8px">
-            <button class="btn-brass" style="flex: 1; padding: 7px" @click="confirmExchangeProduct">确认扣分兑领</button>
-            <button class="btn-ghost" style="padding: 7px 12px" @click="exchangeTargetProduct = null">取消</button>
+            <button type="submit" class="btn-brass" style="flex: 1; padding: 7px">确认扣分兑领</button>
+            <button type="button" class="btn-ghost" style="padding: 7px 12px" @click="exchangeTargetProduct = null">取消</button>
           </div>
-        </div>
+        </form>
 
-        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px">
+        <div class="products-grid">
           <div
             v-for="p in redeemableProducts"
             :key="p.id"
@@ -443,81 +498,84 @@
         <span class="section-sub-en">ASSET GIFTING</span>
       </div>
 
-      <div class="segmented-bar" style="grid-template-columns: repeat(3, 1fr); margin-bottom: 14px">
-        <div class="segment-item" :class="{ active: assetType === 'BALANCE' }" @click="assetType = 'BALANCE'">
-          储值本金
+      <form @submit.prevent="submitTransfer">
+        <div class="segmented-bar" style="grid-template-columns: repeat(3, 1fr); margin-bottom: 14px">
+          <div class="segment-item" :class="{ active: assetType === 'BALANCE' }" @click="assetType = 'BALANCE'">
+            储值本金
+          </div>
+          <div class="segment-item" :class="{ active: assetType === 'WINE_TEA' }" @click="assetType = 'WINE_TEA'">
+            名茶佳酿
+          </div>
+          <div class="segment-item" :class="{ active: assetType === 'CIGAR' }" @click="assetType = 'CIGAR'">
+            醇化雪茄
+          </div>
         </div>
-        <div class="segment-item" :class="{ active: assetType === 'WINE_TEA' }" @click="assetType = 'WINE_TEA'">
-          名茶佳酿
+
+        <div v-if="assetType === 'BALANCE'" style="margin-bottom: 12px">
+          <span class="field-label">转赠储值本金 (当前可转 ¥{{ Number(member.balancePrincipal || 0).toLocaleString() }})</span>
+          <input v-model.number="transferAmt" type="number" class="field-input" placeholder="输入转赠金额" />
         </div>
-        <div class="segment-item" :class="{ active: assetType === 'CIGAR' }" @click="assetType = 'CIGAR'">
-          醇化雪茄
+
+        <div v-if="assetType === 'WINE_TEA'" style="margin-bottom: 12px">
+          <span class="field-label">选择名下在窖酒茶</span>
+          <select v-model="selectedAssetId" class="field-input" style="margin-bottom: 8px">
+            <option :value="undefined" disabled>请选择要过户的酒茶</option>
+            <option
+              v-for="c in overview.custodies?.filter((x: any) => x.status === 'STORED')"
+              :key="c.id"
+              :value="c.id"
+            >
+              {{ c.item_name }} (存余 {{ c.remaining_qty }}{{ c.unit }})
+            </option>
+          </select>
+          <input v-model.number="transferAmt" type="number" class="field-input" placeholder="输入转赠数量" />
         </div>
-      </div>
 
-      <div v-if="assetType === 'BALANCE'" style="margin-bottom: 12px">
-        <span class="field-label">转赠储值本金 (当前可转 ¥{{ Number(member.balancePrincipal || 0).toLocaleString() }})</span>
-        <input v-model.number="transferAmt" type="number" class="field-input" placeholder="输入转赠金额" />
-      </div>
+        <div v-if="assetType === 'CIGAR'" style="margin-bottom: 12px">
+          <span class="field-label">选择名下在柜雪茄（将完整延续已醇化天数）</span>
+          <select v-model="selectedAssetId" class="field-input" style="margin-bottom: 8px">
+            <option :value="undefined" disabled>请选择要过户的雪茄</option>
+            <option
+              v-for="cg in overview.cigars?.filter((x: any) => x.remaining_count > 0)"
+              :key="cg.id"
+              :value="cg.id"
+            >
+              {{ cg.cigar_name }} (余 {{ cg.remaining_count }}支 · 已醇化{{ cg.agedDays }}日)
+            </option>
+          </select>
+          <input v-model.number="transferAmt" type="number" class="field-input" placeholder="输入转赠支数" />
+        </div>
 
-      <div v-if="assetType === 'WINE_TEA'" style="margin-bottom: 12px">
-        <span class="field-label">选择名下在窖酒茶</span>
-        <select v-model="selectedAssetId" class="field-input" style="margin-bottom: 8px">
-          <option :value="undefined" disabled>请选择要过户的酒茶</option>
-          <option
-            v-for="c in overview.custodies?.filter((x: any) => x.status === 'STORED')"
-            :key="c.id"
-            :value="c.id"
-          >
-            {{ c.item_name }} (存余 {{ c.remaining_qty }}{{ c.unit }})
-          </option>
-        </select>
-        <input v-model.number="transferAmt" type="number" class="field-input" placeholder="输入转赠数量" />
-      </div>
+        <div style="margin-bottom: 12px">
+          <span class="field-label">受赠挚友会籍卡号或手机号码</span>
+          <input
+            v-model="receiverIdentifier"
+            class="field-input"
+            placeholder="如 VIP-0002"
+          />
+        </div>
 
-      <div v-if="assetType === 'CIGAR'" style="margin-bottom: 12px">
-        <span class="field-label">选择名下在柜雪茄（将完整延续已醇化天数）</span>
-        <select v-model="selectedAssetId" class="field-input" style="margin-bottom: 8px">
-          <option :value="undefined" disabled>请选择要过户的雪茄</option>
-          <option
-            v-for="cg in overview.cigars?.filter((x: any) => x.remaining_count > 0)"
-            :key="cg.id"
-            :value="cg.id"
-          >
-            {{ cg.cigar_name }} (余 {{ cg.remaining_count }}支 · 已醇化{{ cg.agedDays }}日)
-          </option>
-        </select>
-        <input v-model.number="transferAmt" type="number" class="field-input" placeholder="输入转赠支数" />
-      </div>
+        <div style="margin-bottom: 12px">
+          <span class="field-label">雅致赠言</span>
+          <input v-model="greetingMessage" class="field-input" placeholder="如：佳酿赠知己，谨祝商祺" />
+        </div>
 
-      <div style="margin-bottom: 12px">
-        <span class="field-label">受赠挚友会籍卡号或手机号码</span>
-        <input
-          v-model="receiverIdentifier"
-          class="field-input"
-          placeholder="如 VIP-0002"
-        />
-      </div>
+        <div style="margin-bottom: 16px">
+          <span class="field-label">本人6位支付密码验证</span>
+          <input
+            v-model="payPassword"
+            type="password"
+            maxlength="6"
+            autocomplete="off"
+            class="field-input"
+            placeholder="请输入6位数字支付密码"
+          />
+        </div>
 
-      <div style="margin-bottom: 12px">
-        <span class="field-label">雅致赠言</span>
-        <input v-model="greetingMessage" class="field-input" placeholder="如：佳酿赠知己，谨祝商祺" />
-      </div>
-
-      <div style="margin-bottom: 16px">
-        <span class="field-label">本人6位支付密码验证</span>
-        <input
-          v-model="payPassword"
-          type="password"
-          maxlength="6"
-          class="field-input"
-          placeholder="请输入6位数字支付密码"
-        />
-      </div>
-
-      <button class="btn-brass" style="width: 100%; padding: 12px" @click="submitTransfer">
-        验证密码并执行资产过户
-      </button>
+        <button type="submit" class="btn-brass" style="width: 100%; padding: 12px">
+          验证密码并执行资产过户
+        </button>
+      </form>
 
       <!-- 礼赠往来记录 -->
       <div v-if="overview.transfers?.length" style="margin-top: 18px; padding-top: 14px; border-top: 1px solid rgba(197, 160, 89, 0.12)">
@@ -562,7 +620,7 @@
           </div>
         </div>
 
-        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px">
+        <div class="form-two-col" style="margin-bottom: 12px">
           <div>
             <span class="field-label">生辰纪念日（生辰当月享专属私宴礼）</span>
             <input v-model="profileForm.birthday" type="date" class="field-input" />
@@ -609,8 +667,66 @@
       </div>
     </div>
 
-    <!-- 5. 密码与安全常规设定（已移除所有技术说明与测试文案） -->
+    <!-- 5. 密码与安全常规设定（含微信绑定与自动登录） -->
     <div v-if="panel === 'security'">
+      <div class="lacquer-card">
+        <div class="section-header">
+          <span class="section-title-cn">微信账号绑定 · 自动登录</span>
+          <span class="section-sub-en">WECHAT AUTO-LOGIN</span>
+        </div>
+
+        <div
+          style="
+            background: #12100d;
+            border: 1px solid rgba(197, 160, 89, 0.16);
+            border-radius: 6px;
+            padding: 12px 14px;
+            margin-bottom: 12px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 10px;
+            flex-wrap: wrap;
+          "
+        >
+          <div>
+            <div style="font-size: 13px; color: var(--ink-light); font-weight: 500">
+              当前状态：
+              <span :style="{ color: member.wxBound ? '#75cf95' : 'var(--brass-light)' }">
+                {{ member.wxBound ? '已绑定微信，打开即自动登录' : '尚未绑定微信号' }}
+              </span>
+            </div>
+            <div v-if="member.wxOpenidMasked" style="font-size: 11px; color: var(--ink-muted); margin-top: 4px; font-family: var(--font-num)">
+              微信标识：{{ member.wxOpenidMasked }}
+            </div>
+            <div v-else style="font-size: 11px; color: var(--ink-muted); margin-top: 4px">
+              绑定后每次通过微信或当前设备进入会所，将免密自动登录您的会籍。
+            </div>
+          </div>
+
+          <button
+            v-if="!member.wxBound"
+            type="button"
+            class="btn-brass"
+            style="padding: 9px 14px; font-size: 12px"
+            :disabled="wxActionBusy"
+            @click="handleBindWechat"
+          >
+            {{ wxActionBusy ? '正在绑定...' : '立即绑定微信' }}
+          </button>
+          <button
+            v-else
+            type="button"
+            class="btn-ghost"
+            style="padding: 9px 14px; font-size: 12px"
+            :disabled="wxActionBusy"
+            @click="handleUnbindWechat"
+          >
+            {{ wxActionBusy ? '处理中...' : '解除绑定' }}
+          </button>
+        </div>
+      </div>
+
       <div class="lacquer-card">
         <div class="section-header">
           <span class="section-title-cn">消费核验与安全偏好</span>
@@ -658,43 +774,48 @@
           <span class="section-sub-en">PAYMENT PASSWORD</span>
         </div>
 
-        <div style="margin-bottom: 10px">
-          <span class="field-label">当前 6 位支付密码</span>
-          <input
-            v-model="pwdForm.oldPassword"
-            type="password"
-            maxlength="6"
-            class="field-input"
-            placeholder="请输入当前6位数字支付密码"
-          />
-        </div>
-
-        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 14px">
-          <div>
-            <span class="field-label">新 6 位支付密码</span>
+        <form @submit.prevent="changePayPwd">
+          <div style="margin-bottom: 10px">
+            <span class="field-label">当前 6 位支付密码</span>
             <input
-              v-model="pwdForm.newPassword"
+              v-model="pwdForm.oldPassword"
               type="password"
               maxlength="6"
+              autocomplete="current-password"
               class="field-input"
-              placeholder="设置新6位数字密码"
+              placeholder="请输入当前6位数字支付密码"
             />
           </div>
-          <div>
-            <span class="field-label">确认新支付密码</span>
-            <input
-              v-model="pwdForm.confirmPassword"
-              type="password"
-              maxlength="6"
-              class="field-input"
-              placeholder="再次输入新密码"
-            />
-          </div>
-        </div>
 
-        <button class="btn-brass" style="width: 100%; padding: 12px" @click="changePayPwd">
-          确认更新支付密码
-        </button>
+          <div class="form-two-col" style="margin-bottom: 14px">
+            <div>
+              <span class="field-label">新 6 位支付密码</span>
+              <input
+                v-model="pwdForm.newPassword"
+                type="password"
+                maxlength="6"
+                autocomplete="new-password"
+                class="field-input"
+                placeholder="设置新6位数字密码"
+              />
+            </div>
+            <div>
+              <span class="field-label">确认新支付密码</span>
+              <input
+                v-model="pwdForm.confirmPassword"
+                type="password"
+                maxlength="6"
+                autocomplete="new-password"
+                class="field-input"
+                placeholder="再次输入新密码"
+              />
+            </div>
+          </div>
+
+          <button type="submit" class="btn-brass" style="width: 100%; padding: 12px">
+            确认更新支付密码
+          </button>
+        </form>
       </div>
     </div>
   </div>
@@ -702,12 +823,13 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
-import { clientApi } from '../api';
+import { clientApi, getOrCreateSimWxOpenId } from '../api';
 
 const props = defineProps<{
   member: any;
   overview: any;
   campaigns?: any[];
+  clubSettings?: any;
   initialSubPanel?: 'recharge' | 'referral' | 'transfer' | 'profile' | 'security';
 }>();
 const emit = defineEmits(['refresh', 'toast', 'open-qr']);
@@ -781,17 +903,12 @@ function selectTier(tier: { campaignId?: number; principal: number; bonus: numbe
 
 async function submitRecharge() {
   try {
-    const res = await clientApi.recharge(props.member.id, {
+    const res = await clientApi.submitRechargeRequest(props.member.id, {
       principalAmount: effectivePrincipal.value,
-      bonusAmount: useCustomAmount.value ? undefined : effectiveBonus.value,
       campaignId: useCustomAmount.value ? undefined : selectedCampaignId.value,
       paymentChannel: payChannel.value,
     });
-    notify(
-      `尊享储值到账！可用余额 ¥${Number(res.totalBalance).toLocaleString()}${
-        res.rewardPoints ? `，获赠 ${res.rewardPoints} 积分` : ''
-      }${res.giftSummary ? `，${res.giftSummary}` : ''}`
-    );
+    notify(res.message || `已提交储值申请单 ${res.request_no}，待会所收银核实收款后入账`);
     emit('refresh');
   } catch (e: any) {
     notify(e.message);
@@ -801,6 +918,7 @@ async function submitRecharge() {
 // 2. 挚友引荐（链接绑定 & 积分兑礼）
 const referralData = ref<any>({});
 const allProducts = ref<any[]>([]);
+const gatewayStatus = ref<any>({});
 const pointsRule = ref<any>({ points_to_rmb_rate: 1, max_deduct_percent: 10, is_active: 1 });
 const exchangeTargetProduct = ref<any>(null);
 const exchangePayPwd = ref('');
@@ -815,16 +933,18 @@ const inviteUrl = computed(() => {
 
 async function loadReferralData() {
   if (!props.member?.id) return;
-  const [refRes, prodRes, campRes, ruleRes] = await Promise.all([
+  const [refRes, prodRes, campRes, ruleRes, gwRes] = await Promise.all([
     clientApi.getDirectReferrals(props.member.id),
     clientApi.getProducts(),
     clientApi.getCampaigns(),
     clientApi.getPointsRule().catch(() => ({ points_to_rmb_rate: 1, max_deduct_percent: 10, is_active: 1 })),
+    clientApi.getGatewayPublicStatus().catch(() => ({})),
   ]);
   referralData.value = refRes;
   allProducts.value = prodRes;
   activeCampaigns.value = campRes || [];
   pointsRule.value = ruleRes || pointsRule.value;
+  gatewayStatus.value = gwRes || {};
   if (rechargeTiers.value.length > 0 && !selectedCampaignId.value) {
     selectTier(rechargeTiers.value[0]);
   }
@@ -991,6 +1111,46 @@ async function changePayPwd() {
     pwdForm.value = { oldPassword: '', newPassword: '', confirmPassword: '' };
   } catch (e: any) {
     notify(e.message);
+  }
+}
+
+const wxActionBusy = ref(false);
+
+async function handleBindWechat() {
+  if (!props.member?.id) return;
+  wxActionBusy.value = true;
+  try {
+    const cleanUrl = window.location.origin + window.location.pathname;
+    const status = await clientApi.getWechatAuthUrl(cleanUrl, 'LANTING_WX_BIND');
+    if (status?.ready && status.authUrl) {
+      window.location.href = status.authUrl;
+      return;
+    }
+    const res = await clientApi.bindWechat(props.member.id, {
+      wxOpenId: getOrCreateSimWxOpenId(),
+    });
+    if (res?.member) {
+      notify('微信账号绑定成功！后续进入会所将自动登录');
+      emit('refresh');
+    }
+  } catch (e: any) {
+    notify(e.message);
+  } finally {
+    wxActionBusy.value = false;
+  }
+}
+
+async function handleUnbindWechat() {
+  if (!props.member?.id) return;
+  wxActionBusy.value = true;
+  try {
+    await clientApi.unbindWechat(props.member.id);
+    notify('已解除微信绑定');
+    emit('refresh');
+  } catch (e: any) {
+    notify(e.message);
+  } finally {
+    wxActionBusy.value = false;
   }
 }
 

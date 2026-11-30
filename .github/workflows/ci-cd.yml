@@ -1,0 +1,195 @@
+name: ClubHarmony CI/CD Pipeline
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+    inputs:
+      deploy_mode:
+        description: "部署模式 (baota / docker)"
+        required: false
+        default: "baota"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci-build-and-test:
+    name: Build & MySQL 8.4 Acceptance Tests
+    runs-on: ubuntu-latest
+
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          TZ: Asia/Shanghai
+          MYSQL_ROOT_PASSWORD: ClubHarmony_CI_Password_2026!
+          MYSQL_DATABASE: club_harmony_test
+        ports:
+          - 3306:3306
+        options: >-
+          --character-set-server=utf8mb4
+          --collation-server=utf8mb4_unicode_ci
+          --default-time-zone=+08:00
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pClubHarmony_CI_Password_2026! --silent"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install & Build Server
+        working-directory: server
+        run: |
+          npm ci
+          npm run build
+
+      - name: Run MySQL 8.4 Core Verification Tests (Tests 1-10)
+        working-directory: server
+        env:
+          TZ: Asia/Shanghai
+          MYSQL_HOST: 127.0.0.1
+          MYSQL_PORT: 3306
+          MYSQL_USER: root
+          MYSQL_PASSWORD: ClubHarmony_CI_Password_2026!
+          MYSQL_DATABASE: club_harmony_test
+        run: node --no-warnings dist/tests/coreVerification.js
+
+      - name: Install & Build Admin Web
+        working-directory: admin-web
+        run: |
+          npm ci
+          npm run build
+
+      - name: Install & Build Client H5
+        working-directory: client-uniapp
+        run: |
+          npm ci
+          npm run build
+
+  deploy-production:
+    name: Deploy to Production Server (110.42.234.112)
+    needs: ci-build-and-test
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check deployment SSH credentials
+        id: check_secret
+        env:
+          PROD_SSH_KEY: ${{ secrets.PROD_SSH_KEY }}
+        run: |
+          if [ -z "$PROD_SSH_KEY" ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "⚠️ 未配置 GitHub Secret PROD_SSH_KEY，已跳过自动部署步骤。请在仓库 Settings -> Secrets and variables -> Actions 中配置 PROD_SSH_KEY 后重新触发。"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Deploy via SSH to Target Host
+        if: steps.check_secret.outputs.ready == 'true'
+        env:
+          PROD_HOST: ${{ secrets.PROD_HOST || '110.42.234.112' }}
+          PROD_PORT: ${{ secrets.PROD_PORT || '22' }}
+          PROD_USER: ${{ secrets.PROD_USER || 'root' }}
+          PROD_SSH_KEY: ${{ secrets.PROD_SSH_KEY }}
+          DEPLOY_MODE: ${{ github.event.inputs.deploy_mode || vars.DEPLOY_MODE || 'baota' }}
+          DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/www/wwwroot/clubharmony' }}
+          SERVER_RESTART_CMD: ${{ vars.SERVER_RESTART_CMD || '' }}
+          REPO_URL: https://github.com/${{ github.repository }}.git
+          BRANCH_NAME: ${{ github.ref_name }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$PROD_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -p "$PROD_PORT" -H "$PROD_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
+
+          ssh -i ~/.ssh/deploy_key -p "$PROD_PORT" -o StrictHostKeyChecking=accept-new "${PROD_USER}@${PROD_HOST}" \
+            "DEPLOY_MODE='$DEPLOY_MODE' DEPLOY_PATH='$DEPLOY_PATH' REPO_URL='$REPO_URL' BRANCH_NAME='$BRANCH_NAME' SERVER_RESTART_CMD='$SERVER_RESTART_CMD' bash -s" << 'EOF'
+          set -euo pipefail
+
+          echo ">>> [1/4] 同步源码 ($BRANCH_NAME -> $DEPLOY_PATH)"
+          if [ ! -d "$DEPLOY_PATH/.git" ]; then
+            mkdir -p "$(dirname "$DEPLOY_PATH")"
+            git clone -b "$BRANCH_NAME" "$REPO_URL" "$DEPLOY_PATH"
+          else
+            cd "$DEPLOY_PATH"
+            git remote set-url origin "$REPO_URL" || true
+            git fetch origin "$BRANCH_NAME"
+            git checkout "$BRANCH_NAME"
+            git reset --hard "origin/$BRANCH_NAME"
+          fi
+
+          cd "$DEPLOY_PATH"
+
+          if [ "$DEPLOY_MODE" = "docker" ]; then
+            echo ">>> [2/4] 使用 Docker Compose 构建并更新容器"
+            docker compose up -d --build --remove-orphans
+            docker image prune -f >/dev/null 2>&1 || true
+            echo ">>> [3/4] 校验健康接口"
+            for i in $(seq 1 20); do
+              if curl -fsS http://127.0.0.1:${SERVER_PORT:-13001}/api/health >/dev/null 2>&1; then
+                curl -fsS http://127.0.0.1:${SERVER_PORT:-13001}/api/health
+                echo ""
+                echo "✅ Docker 模式部署完成"
+                exit 0
+              fi
+              sleep 2
+            done
+            echo "❌ Docker 服务健康检查超时"
+            exit 1
+          fi
+
+          echo ">>> [2/4] 宝塔原生模式编译 server / admin-web / client-uniapp"
+          cd "$DEPLOY_PATH/server"
+          npm ci
+          npm run build
+          npm prune --omit=dev
+
+          cd "$DEPLOY_PATH/admin-web"
+          npm ci
+          npm run build
+
+          cd "$DEPLOY_PATH/client-uniapp"
+          npm ci
+          npm run build
+
+          echo ">>> [3/4] 重启后端 Node 服务"
+          if [ -n "$SERVER_RESTART_CMD" ]; then
+            eval "$SERVER_RESTART_CMD"
+          elif command -v pm2 >/dev/null 2>&1 && pm2 describe clubharmony-server >/dev/null 2>&1; then
+            pm2 restart clubharmony-server
+          elif [ -f /www/server/nodejs/vhost/scripts/clubharmony-server.sh ]; then
+            bash /www/server/nodejs/vhost/scripts/clubharmony-server.sh restart || true
+          else
+            PID=$(pgrep -f "$DEPLOY_PATH/server/dist/index.js" || true)
+            if [ -n "$PID" ]; then
+              kill "$PID"
+              sleep 2
+            fi
+            echo "ℹ️ 若使用宝塔 Node 项目管理器守护，请确认守护进程已自动拉起或配置 SERVER_RESTART_CMD。"
+          fi
+
+          echo ">>> [4/4] 校验后端健康状态"
+          for i in $(seq 1 15); do
+            if curl -fsS http://127.0.0.1:3001/api/health >/dev/null 2>&1; then
+              curl -fsS http://127.0.0.1:3001/api/health
+              echo ""
+              echo "✅ 宝塔原生模式部署完成"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "❌ 后端健康检查失败，请检查宝塔 Node 项目日志"
+          exit 1
+          EOF

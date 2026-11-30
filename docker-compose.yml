@@ -1,0 +1,83 @@
+name: clubharmony
+
+services:
+  mysql:
+    image: mysql:8.4
+    container_name: clubharmony-mysql
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-ClubHarmony_MySQL_2026!}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-club_harmony}
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --default-time-zone=+08:00
+    ports:
+      - "${MYSQL_PORT:-3306}:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 15s
+
+  server:
+    build:
+      context: ./server
+      dockerfile: Dockerfile
+    container_name: clubharmony-server
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      PORT: 3001
+      TZ: Asia/Shanghai
+      MYSQL_HOST: mysql
+      MYSQL_PORT: 3306
+      MYSQL_USER: root
+      MYSQL_PASSWORD: ${MYSQL_ROOT_PASSWORD:-ClubHarmony_MySQL_2026!}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-club_harmony}
+      JWT_SECRET: ${JWT_SECRET:-ClubHarmony_JWT_MasterKey_2026}
+      DYNAMIC_CODE_SECRET: ${DYNAMIC_CODE_SECRET:-ClubHarmony_DynQR_2026}
+      PHONE_OBFUSCATION_SECRET: ${PHONE_OBFUSCATION_SECRET:-ClubHarmony_AntiPoaching_Secret_2026_#9988}
+    ports:
+      - "${SERVER_PORT:-13001}:3001"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 15s
+
+  admin-web:
+    build:
+      context: ./admin-web
+      dockerfile: Dockerfile
+    container_name: clubharmony-admin
+    restart: unless-stopped
+    depends_on:
+      server:
+        condition: service_healthy
+    ports:
+      - "${ADMIN_PORT:-8080}:80"
+      - "${ADMIN_HTTPS_PORT:-8443}:443"
+
+  client-uniapp:
+    build:
+      context: ./client-uniapp
+      dockerfile: Dockerfile
+    container_name: clubharmony-client
+    restart: unless-stopped
+    depends_on:
+      server:
+        condition: service_healthy
+    ports:
+      - "${CLIENT_PORT:-8081}:80"
+      - "${CLIENT_HTTPS_PORT:-8444}:443"
+
+volumes:
+  mysql_data:

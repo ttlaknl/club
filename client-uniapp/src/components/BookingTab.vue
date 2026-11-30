@@ -24,30 +24,36 @@
       </div>
     </div>
 
-    <!-- 顶部业态切换：壹号私宴厅 vs 独立棋牌室 -->
-    <div class="segmented-bar" style="grid-template-columns: 1fr 1fr">
-      <div
-        class="segment-item"
-        :class="{ active: serviceType === 'DINING_WITH_MAHJONG' }"
-        @click="onSelectService('DINING_WITH_MAHJONG')"
-      >
-        澜庭私宴 · 含壹号棋牌
-      </div>
-      <div
-        class="segment-item"
-        :class="{ active: serviceType === 'MAHJONG_ONLY' }"
-        @click="onSelectService('MAHJONG_ONLY')"
-      >
-        竹韵茗战 · 独立棋牌室
-      </div>
-    </div>
+    <div class="booking-layout">
+      <div class="booking-main">
+        <!-- 顶部业态切换：私宴包厢 vs 独立棋牌室 -->
+        <div class="segmented-bar" style="grid-template-columns: 1fr 1fr">
+          <div
+            class="segment-item"
+            :class="{ active: serviceType === 'DINING_WITH_MAHJONG' }"
+            @click="onSelectService('DINING_WITH_MAHJONG')"
+          >
+            私宴包厢 · 餐饮雅席
+          </div>
+          <div
+            class="segment-item"
+            :class="{ active: serviceType === 'MAHJONG_ONLY' }"
+            @click="onSelectService('MAHJONG_ONLY')"
+          >
+            独立棋牌 · 茗茶手谈
+          </div>
+        </div>
 
     <!-- 横向7日宣纸日历选择条 -->
     <div class="lacquer-card">
       <div class="section-header">
         <span class="section-title-cn">择日候席</span>
         <span style="font-size: 11px; color: var(--brass)">
-          {{ serviceType === 'DINING_WITH_MAHJONG' ? '私房菜仅设一席 · 须至少提前一日预订' : '含餐厅共设两桌棋牌 · 实时锁席' }}
+          {{
+            serviceType === 'DINING_WITH_MAHJONG'
+              ? `私宴包厢共设 ${currentSlotInfo?.totalDiningCount ?? 1} 间 · 须提前预订备菜`
+              : `全会所共设 ${currentSlotInfo?.totalMahjongCount ?? 2} 席棋牌 · 实时锁席`
+          }}
         </span>
       </div>
 
@@ -98,7 +104,7 @@
         <span class="section-sub-en">AVAILABILITY</span>
       </div>
 
-      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px">
+      <div class="slot-grid">
         <div
           v-for="slotKey in (['LUNCH', 'DINNER'] as const)"
           :key="slotKey"
@@ -121,7 +127,7 @@
           <div style="margin-top: 10px; font-size: 11px">
             <template v-if="serviceType === 'DINING_WITH_MAHJONG'">
               <span v-if="avail.slots[slotKey].diningAvailable" style="color: #7ab88f">
-                ● 壹号「澜庭」可预订（含餐桌+棋牌）
+                ● 余 {{ avail.slots[slotKey].availableDiningCount }} 间私宴包厢可约
               </span>
               <span v-else style="color: #d96b5c">
                 ● {{ avail.slots[slotKey].diningOccupiedReason }}
@@ -131,9 +137,39 @@
               <span v-if="avail.slots[slotKey].availableMahjongCount > 0" style="color: #7ab88f">
                 ● 尚余 {{ avail.slots[slotKey].availableMahjongCount }} 席棋牌可约
               </span>
-              <span v-else style="color: #d96b5c">● 本时段两桌棋牌均已满席</span>
+              <span v-else style="color: #d96b5c">● 本时段棋牌包厢均已满席</span>
             </template>
           </div>
+        </div>
+      </div>
+
+      <!-- 动态包厢清单可选（实时同步后台房间配置） -->
+      <div v-if="eligibleSlotRooms.length > 0" style="margin-top: 14px">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px">
+          <span class="field-label" style="margin-bottom: 0">选定房间 / 包厢</span>
+          <span style="font-size: 10.5px; color: var(--ink-secondary)">未指定将智能分配空房</span>
+        </div>
+        <div style="display: flex; flex-wrap: wrap; gap: 6px">
+          <span
+            class="tag-pill"
+            :class="{ 'active-brass': selectedVenueId === undefined }"
+            @click="selectedVenueId = undefined"
+          >
+            智能优先分配
+          </span>
+          <span
+            v-for="rm in eligibleSlotRooms"
+            :key="rm.venueId"
+            class="tag-pill"
+            :class="{ 'active-brass': selectedVenueId === rm.venueId }"
+            :style="{
+              opacity: rm.available ? 1 : 0.4,
+              cursor: rm.available ? 'pointer' : 'not-allowed',
+            }"
+            @click="rm.available && (selectedVenueId = rm.venueId)"
+          >
+            {{ rm.name }}({{ rm.maxGuests }}位) · {{ rm.available ? '可约' : '已锁' }}
+          </span>
         </div>
       </div>
 
@@ -145,7 +181,7 @@
           <span style="font-family: var(--font-num); font-size: 16px; font-weight: 600; min-width: 36px; text-align: center">
             {{ guestCount }} 位
           </span>
-          <button class="btn-ghost" style="padding: 4px 10px" @click="guestCount = Math.min(16, guestCount + 1)">+</button>
+          <button class="btn-ghost" style="padding: 4px 10px" @click="guestCount = Math.min(maxGuestLimit, guestCount + 1)">+</button>
         </div>
       </div>
     </div>
@@ -200,21 +236,51 @@
 
     <!-- 底部预订确认或候补按钮 -->
     <div style="margin-top: 18px">
+      <div
+        v-if="submitError || bookingBlockReason"
+        style="
+          margin-bottom: 10px;
+          padding: 9px 12px;
+          border-radius: 6px;
+          font-size: 12px;
+          line-height: 1.5;
+          background: rgba(166, 56, 46, 0.14);
+          border: 1px solid rgba(208, 92, 82, 0.45);
+          color: #f3c2bd;
+        "
+      >
+        {{ submitError || bookingBlockReason }}
+      </div>
       <button
-        v-if="serviceType === 'DINING_WITH_MAHJONG' && currentSlotInfo && !currentSlotInfo.diningAvailable && avail.daysFromToday >= 1"
+        v-if="serviceType === 'DINING_WITH_MAHJONG' && currentSlotInfo && !currentSlotInfo.diningAvailable && avail.daysFromToday >= requiredAdvanceDays"
         class="btn-ghost"
         style="width: 100%; padding: 13px; border-color: var(--vermilion); color: #f0b8b3"
         @click="submitWaitlist"
       >
         本席已满 · 登记顺位候补名单
       </button>
-      <button v-else class="btn-brass" style="width: 100%; padding: 13px" @click="submitBooking">
-        {{ serviceType === 'DINING_WITH_MAHJONG' ? '确认锁席 · 冻结 ¥1,000 备菜定金' : '确认预约棋牌雅席' }}
+      <button
+        v-else
+        class="btn-brass"
+        style="width: 100%; padding: 13px"
+        :style="bookingBlockReason || submitting ? { opacity: 0.55, cursor: 'not-allowed' } : {}"
+        :disabled="Boolean(bookingBlockReason) || submitting"
+        @click="submitBooking"
+      >
+        {{
+          submitting
+            ? '正在确认席位...'
+            : serviceType === 'DINING_WITH_MAHJONG'
+              ? '确认锁席 · 冻结 ¥1,000 备菜定金'
+              : '确认预约棋牌雅席'
+        }}
       </button>
     </div>
+      </div>
 
-    <!-- 我的预订与候补行程 -->
-    <div class="lacquer-card" style="margin-top: 16px">
+      <!-- 我的预订与候补行程 -->
+      <div class="booking-side">
+        <div class="lacquer-card">
       <div class="section-header">
         <span class="section-title-cn">我的雅席与候补行程</span>
         <span class="section-sub-en">MY RESERVATIONS</span>
@@ -277,6 +343,8 @@
           </button>
         </div>
       </div>
+        </div>
+      </div>
     </div>
   </div>
 </template>
@@ -301,6 +369,7 @@ const tomorrowStr = formatLocalDate(new Date(Date.now() + 86400000));
 const serviceType = ref<'DINING_WITH_MAHJONG' | 'MAHJONG_ONLY'>('DINING_WITH_MAHJONG');
 const bookingDate = ref(tomorrowStr);
 const timeSlot = ref<'LUNCH' | 'DINNER'>('DINNER');
+const selectedVenueId = ref<number | undefined>(undefined);
 const guestCount = ref(8);
 const dietaryTags = ref<string[]>([]);
 const dietaryNotes = ref('');
@@ -327,13 +396,22 @@ const dietaryOptions = [
   '全素食',
 ];
 
+const requiredAdvanceDays = computed(() => {
+  if (serviceType.value !== 'DINING_WITH_MAHJONG') return 0;
+  const diningRooms: any[] = (avail.value?.venues || avail.value?.allVenues || []).filter(
+    (v: any) => v.has_dining_table === 1
+  );
+  if (diningRooms.length === 0) return 1;
+  return Math.min(...diningRooms.map((v: any) => Number(v.min_advance_days_for_dining ?? 1)));
+});
+
 const quickDates = computed(() => {
   const days = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
   const list = [];
   for (let i = 0; i < 5; i++) {
     const dt = new Date(Date.now() + i * 86400000);
     const dateStr = formatLocalDate(dt);
-    const disabled = serviceType.value === 'DINING_WITH_MAHJONG' && i === 0;
+    const disabled = i < requiredAdvanceDays.value;
     list.push({
       dateStr,
       shortDate: dateStr.slice(5).replace('-', '.'),
@@ -344,8 +422,27 @@ const quickDates = computed(() => {
   return list;
 });
 
-const minDate = computed(() => (serviceType.value === 'DINING_WITH_MAHJONG' ? tomorrowStr : todayStr));
+const minDate = computed(() =>
+  formatLocalDate(new Date(Date.now() + requiredAdvanceDays.value * 86400000))
+);
 const currentSlotInfo = computed(() => avail.value?.slots?.[timeSlot.value]);
+const eligibleSlotRooms = computed(() => {
+  const rooms: any[] = currentSlotInfo.value?.rooms || [];
+  return serviceType.value === 'DINING_WITH_MAHJONG'
+    ? rooms.filter((r) => r.hasDining)
+    : rooms.filter((r) => r.hasMahjong);
+});
+const maxGuestLimit = computed(() => {
+  const rooms = eligibleSlotRooms.value;
+  if (selectedVenueId.value) {
+    const chosen = rooms.find((r) => r.venueId === selectedVenueId.value);
+    if (chosen?.maxGuests) return Number(chosen.maxGuests);
+  }
+  if (rooms.length > 0) {
+    return Math.max(...rooms.map((r) => Number(r.maxGuests || 12)));
+  }
+  return 16;
+});
 
 const selectableAssets = computed(() => {
   const list: string[] = [];
@@ -356,6 +453,37 @@ const selectableAssets = computed(() => {
     if (cg.remaining_count > 0) list.push(`${cg.cigar_name} (${cg.remaining_count}支)`);
   }
   return list;
+});
+
+const submitError = ref('');
+const submitting = ref(false);
+
+const bookingBlockReason = computed(() => {
+  const slot = currentSlotInfo.value;
+  if (!slot) return '';
+
+  if (serviceType.value === 'DINING_WITH_MAHJONG') {
+    if (avail.value?.daysFromToday < requiredAdvanceDays.value || slot.diningAdvanceAllowed === false) {
+      return `私房菜需至少提前 ${requiredAdvanceDays.value} 日备席，请选择更远日期`;
+    }
+    if (!slot.diningAvailable) {
+      return slot.diningOccupiedReason || '当前时段餐饮包厢已满，请切换时段或登记候补';
+    }
+    const principal = Number(props.member?.balancePrincipal || 0);
+    if (principal < 1000) {
+      return `当前储值本金 ¥${principal.toLocaleString()}，不足 ¥1,000 备菜定金，请先前往「吾境」充值后再锁席`;
+    }
+  } else if (Number(slot.availableMahjongCount || 0) <= 0) {
+    return '当前时段棋牌包厢已全部预订，请切换午/晚席或更换日期';
+  }
+
+  if (selectedVenueId.value !== undefined) {
+    const chosen = eligibleSlotRooms.value.find((r: any) => r.venueId === selectedVenueId.value);
+    if (!chosen || !chosen.available) {
+      return '所选包厢在当前时段不可用，请重新选择可用包厢或切换为智能分配';
+    }
+  }
+  return '';
 });
 
 function syncMemberPrefs() {
@@ -373,6 +501,7 @@ function selectQuickDate(dStr: string) {
 
 function onSelectService(type: 'DINING_WITH_MAHJONG' | 'MAHJONG_ONLY') {
   serviceType.value = type;
+  selectedVenueId.value = undefined;
   if (type === 'DINING_WITH_MAHJONG' && bookingDate.value < tomorrowStr) {
     bookingDate.value = tomorrowStr;
   }
@@ -396,6 +525,18 @@ async function loadAvail() {
   avail.value = await clientApi.getAvailability(bookingDate.value);
 }
 
+watch([timeSlot, avail, serviceType], () => {
+  submitError.value = '';
+  if (selectedVenueId.value !== undefined) {
+    const stillOk = eligibleSlotRooms.value.some(
+      (r: any) => r.venueId === selectedVenueId.value && r.available
+    );
+    if (!stillOk) {
+      selectedVenueId.value = undefined;
+    }
+  }
+});
+
 async function loadMySchedule() {
   try {
     const res: any = await clientApi.getMyBookings();
@@ -415,9 +556,17 @@ async function jumpToWaitlistSlot(w: any) {
 }
 
 async function submitBooking() {
+  if (submitting.value) return;
+  submitError.value = '';
+  if (bookingBlockReason.value) {
+    submitError.value = bookingBlockReason.value;
+    return;
+  }
+  submitting.value = true;
   try {
     await clientApi.createBooking({
       memberId: props.member.id,
+      venueId: selectedVenueId.value,
       serviceType: serviceType.value,
       bookingDate: bookingDate.value,
       timeSlot: timeSlot.value,
@@ -428,13 +577,17 @@ async function submitBooking() {
       freezeDeposit: serviceType.value === 'DINING_WITH_MAHJONG',
       depositAmount: 1000,
     });
+    selectedVenueId.value = undefined;
     alert('雅席已为您锁定，忌口叮嘱已同步主厨');
     emit('toast', '雅席已为您锁定，忌口叮嘱已同步主厨');
     await Promise.all([loadAvail(), loadMySchedule()]);
     emit('refresh');
   } catch (e: any) {
-    alert(e.message);
-    emit('toast', e.message);
+    submitError.value = e.message || '预订提交失败';
+    alert(submitError.value);
+    emit('toast', submitError.value);
+  } finally {
+    submitting.value = false;
   }
 }
 

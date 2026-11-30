@@ -2,7 +2,7 @@
   <div>
     <!-- 顶部库存四维指标牌 -->
     <el-row :gutter="18" style="margin-bottom: 18px">
-      <el-col :span="6">
+      <el-col :xs="24" :sm="12" :md="6">
         <div class="stat-card dark-gold">
           <div class="stat-label">INVENTORY VALUATION · 实物库藏成本总估值</div>
           <div class="stat-value">¥ {{ Number(overview.summary?.totalValuation || 0).toLocaleString() }}</div>
@@ -11,7 +11,7 @@
           </div>
         </div>
       </el-col>
-      <el-col :span="6">
+      <el-col :xs="24" :sm="12" :md="6">
         <div class="stat-card">
           <div class="stat-label">TOTAL PHYSICAL SKUS · 在册实物商品</div>
           <div class="stat-value">{{ overview.summary?.totalSku || 0 }} <span style="font-size: 15px">项</span></div>
@@ -20,7 +20,7 @@
           </div>
         </div>
       </el-col>
-      <el-col :span="6">
+      <el-col :xs="24" :sm="12" :md="6">
         <div class="stat-card">
           <div class="stat-label">LOW STOCK ALERTS · 低于安全库存预警</div>
           <div
@@ -34,7 +34,7 @@
           </div>
         </div>
       </el-col>
-      <el-col :span="6">
+      <el-col :xs="24" :sm="12" :md="6">
         <div class="stat-card">
           <div class="stat-label">STOCKTAKING ARCHIVES · 累计实物盘点单</div>
           <div class="stat-value">{{ overview.summary?.totalStocktakes || 0 }} <span style="font-size: 15px">单</span></div>
@@ -236,8 +236,8 @@
 
     <!-- 2. 新建实物盘点单工作台弹窗 -->
     <el-dialog v-model="stocktakeDialog" title="新建库藏实物盘点单（输入实盘数量自动核算盈亏并平账）" width="820px">
-      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px">
-        <div style="display: flex; gap: 12px; align-items: center">
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; flex-wrap: wrap; gap: 8px">
+        <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap; flex: 1; min-width: 0">
           <span>盘点品类范围：</span>
           <el-select v-model="stocktakeScope" size="small" style="width: 140px" @change="initStocktakeItems">
             <el-option label="全部实物库藏" value="ALL" />
@@ -245,7 +245,7 @@
             <el-option label="传世佳酿 (WINE)" value="WINE" />
             <el-option label="古巴雪茄 (CIGAR)" value="CIGAR" />
           </el-select>
-          <el-input v-model="stocktakeRemark" size="small" placeholder="盘点说明（如：月末酒窖与雪茄房例行盘点）" style="width: 280px" />
+          <el-input v-model="stocktakeRemark" size="small" placeholder="盘点说明（如：月末酒窖与雪茄房例行盘点）" style="width: 100%; max-width: 280px" />
         </div>
         <div style="font-size: 12px">
           当前盘点差异项：<strong style="color: var(--vermilion)">{{ stocktakeDiffCount }}</strong> 项
@@ -332,6 +332,7 @@
                 <el-option label="古巴雪茄 (CIGAR)" value="CIGAR" />
                 <el-option label="积分好礼 (GIFT)" value="GIFT" />
                 <el-option label="定制私宴 (DINING)" value="DINING" />
+                <el-option label="茶室雅叙 (TEAROOM)" value="TEAROOM" />
                 <el-option label="棋牌茶叙 (MAHJONG)" value="MAHJONG" />
               </el-select>
             </el-form-item>
@@ -417,9 +418,9 @@ const filteredProducts = computed(() => {
   return (overview.value.products || []).filter((p: any) => {
     if (!showInactive.value && p.status === 'INACTIVE') return false;
     if (catFilter.value === 'SERVICES') {
-      return p.category === 'DINING' || p.category === 'MAHJONG';
+      return ['DINING', 'MAHJONG', 'TEAROOM', 'SERVICE'].includes(p.category);
     }
-    if (p.category === 'DINING' || p.category === 'MAHJONG') return false;
+    if (['DINING', 'MAHJONG', 'TEAROOM', 'SERVICE'].includes(p.category)) return false;
     if (catFilter.value !== 'ALL' && p.category !== catFilter.value) return false;
     if (onlyLowStock.value && !p.isLowStock) return false;
     return true;
@@ -558,7 +559,7 @@ function openNewStocktakeModal() {
 
 function initStocktakeItems() {
   const list = (overview.value.products || []).filter((p: any) => {
-    if (p.category === 'DINING' || p.category === 'MAHJONG') return false;
+    if (['DINING', 'MAHJONG', 'TEAROOM', 'SERVICE'].includes(p.category)) return false;
     if (stocktakeScope.value !== 'ALL' && p.category !== stocktakeScope.value) return false;
     return true;
   });

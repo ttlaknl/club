@@ -21,9 +21,9 @@
   --celadon: #4f7cac;
   --jade: #4d7c5d;
 
-  --font-serif: 'Noto Serif SC', 'Songti SC', 'STSong', serif;
-  --font-num: 'Cormorant Garamond', 'Noto Serif SC', Georgia, serif;
-  --font-sans: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Helvetica Neue', sans-serif;
+  --font-serif: 'Source Han Serif SC', 'Noto Serif CJK SC', 'Songti SC', 'STSong', 'SimSun', Georgia, serif;
+  --font-num: 'Palatino Linotype', 'Book Antiqua', Palatino, Georgia, 'Songti SC', 'STSong', serif;
+  --font-sans: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', sans-serif;
 }
 
 * {
@@ -40,54 +40,112 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-/* 手机端容器：温润玄漆质感 */
+/* 响应式容器：手机/平板全宽自适应，桌面端宽屏居雅集视图 */
 .mobile-shell {
-  max-width: 430px;
+  width: 100%;
+  max-width: 100%;
   min-height: 100vh;
   margin: 0 auto;
   background: var(--bg-viewport);
-  border-left: 1px solid rgba(197, 160, 89, 0.12);
-  border-right: 1px solid rgba(197, 160, 89, 0.12);
   position: relative;
   display: flex;
   flex-direction: column;
-  box-shadow: 0 0 80px rgba(0, 0, 0, 0.95);
 }
 
 /* 顶部品牌与环境栏 */
-.top-brand-header {
-  padding: 14px 20px 12px;
+.top-brand-header,
+.top-header {
+  padding: 12px 16px;
   background: rgba(16, 14, 11, 0.92);
   backdrop-filter: blur(12px);
   border-bottom: 1px solid rgba(197, 160, 89, 0.14);
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 12px;
   position: sticky;
   top: 0;
   z-index: 40;
 }
 
+.desktop-nav {
+  display: none;
+  align-items: center;
+  gap: 6px;
+}
+
+.desktop-nav-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 14px;
+  border-radius: 6px;
+  font-size: 13px;
+  letter-spacing: 1px;
+  color: var(--ink-secondary);
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: all 0.2s;
+}
+
+.desktop-nav-item:hover {
+  color: var(--ink-light);
+  background: rgba(197, 160, 89, 0.08);
+}
+
+.desktop-nav-item.active {
+  color: var(--brass-light);
+  background: rgba(197, 160, 89, 0.12);
+  border-color: var(--brass-line);
+}
+
+.desktop-nav-num {
+  font-family: var(--font-serif);
+  font-size: 12px;
+  color: var(--brass);
+}
+
 .brand-mark {
   display: flex;
-  align-items: baseline;
-  gap: 8px;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
 }
 
-.brand-cn {
+.brand-seal {
+  width: 34px;
+  height: 34px;
+  border-radius: 6px;
+  border: 1px solid var(--brass-line);
+  background: linear-gradient(145deg, #241d14 0%, #14110c 100%);
+  color: var(--brass-light);
   font-family: var(--font-serif);
-  font-size: 19px;
-  font-weight: 600;
-  letter-spacing: 4px;
-  color: var(--ink-light);
+  font-size: 16px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
 }
 
-.brand-en {
+.brand-cn,
+.brand-title {
+  font-family: var(--font-serif);
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: 3px;
+  color: var(--ink-light);
+  line-height: 1.2;
+}
+
+.brand-en,
+.brand-sub {
   font-family: var(--font-num);
   font-size: 10px;
-  letter-spacing: 2.5px;
+  letter-spacing: 2px;
   color: var(--brass);
   text-transform: uppercase;
+  margin-top: 2px;
 }
 
 .header-pills {
@@ -109,9 +167,10 @@ body {
   outline: none;
 }
 
-.page-scroll {
+.page-scroll,
+.page-body {
   flex: 1;
-  padding: 18px 18px 96px;
+  padding: 16px 14px 92px;
 }
 
 /* 东方黑金私享会籍卡 */
@@ -128,7 +187,7 @@ body {
 }
 
 .heirloom-card::before {
-  content: '瀾庭';
+  content: attr(data-watermark);
   position: absolute;
   right: -12px;
   bottom: -26px;
@@ -148,7 +207,10 @@ body {
   padding: 2px 7px;
   font-family: var(--font-serif);
   font-size: 10px;
-  letter-spacing: 1.5px;
+  letter-spacing: 1.2px;
+  line-height: 1.4;
+  white-space: nowrap;
+  flex-shrink: 0;
   color: #f5ebe6;
   background: var(--vermilion);
   border: 1px solid rgba(255, 210, 200, 0.3);
@@ -160,7 +222,10 @@ body {
   align-items: center;
   padding: 2px 8px;
   font-size: 10px;
-  letter-spacing: 1.5px;
+  letter-spacing: 1.2px;
+  line-height: 1.4;
+  white-space: nowrap;
+  flex-shrink: 0;
   color: var(--brass-light);
   border: 1px solid var(--brass-line);
   background: rgba(197, 160, 89, 0.08);
@@ -190,6 +255,8 @@ body {
   display: flex;
   justify-content: space-between;
   align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 10px;
   margin-bottom: 14px;
   padding-bottom: 10px;
   border-bottom: 1px solid rgba(197, 160, 89, 0.12);
@@ -201,6 +268,7 @@ body {
   font-weight: 600;
   letter-spacing: 1.5px;
   color: var(--ink-light);
+  white-space: nowrap;
 }
 
 .section-sub-en {
@@ -209,6 +277,7 @@ body {
   letter-spacing: 1.5px;
   color: var(--ink-muted);
   text-transform: uppercase;
+  white-space: nowrap;
 }
 
 /* 按钮体系 */
@@ -220,7 +289,9 @@ body {
   padding: 11px 18px;
   font-size: 13px;
   font-weight: 600;
-  letter-spacing: 1.5px;
+  letter-spacing: 1.2px;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   transition: opacity 0.2s, transform 0.15s;
 }
@@ -242,6 +313,8 @@ body {
   padding: 9px 14px;
   font-size: 12px;
   letter-spacing: 1px;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   transition: background 0.2s;
 }
@@ -259,7 +332,8 @@ body {
   display: block;
 }
 
-.field-input {
+.field-input,
+.club-input {
   width: 100%;
   background: #110f0c;
   border: 1px solid rgba(197, 160, 89, 0.22);
@@ -272,11 +346,13 @@ body {
   transition: border-color 0.2s;
 }
 
-.field-input:focus {
+.field-input:focus,
+.club-input:focus {
   border-color: var(--brass);
 }
 
-.segmented-bar {
+.segmented-bar,
+.sub-tabs {
   display: grid;
   background: #110f0c;
   padding: 3px;
@@ -284,7 +360,12 @@ body {
   border: 1px solid rgba(197, 160, 89, 0.16);
 }
 
-.segment-item {
+.sub-tabs {
+  grid-template-columns: 1fr 1fr;
+}
+
+.segment-item,
+.sub-tab {
   text-align: center;
   padding: 8px 6px;
   font-size: 12px;
@@ -295,7 +376,8 @@ body {
   transition: all 0.2s;
 }
 
-.segment-item.active {
+.segment-item.active,
+.sub-tab.active {
   background: var(--brass);
   color: #14110c;
   font-weight: 600;
@@ -328,27 +410,30 @@ body {
   font-weight: 500;
 }
 
-/* 底部建筑线条导航栏 */
+/* 底部建筑线条导航栏（移动端/平板展示，桌面端转顶部导航） */
 .bottom-tabbar {
   position: fixed;
   bottom: 0;
+  left: 0;
+  right: 0;
   width: 100%;
-  max-width: 430px;
+  max-width: 100%;
   height: 66px;
   background: rgba(14, 12, 10, 0.96);
   backdrop-filter: blur(16px);
   border-top: 1px solid rgba(197, 160, 89, 0.2);
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   z-index: 50;
 }
 
-.tab-btn {
+.tab-btn,
+.tab-item {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  gap: 3px;
   font-size: 11px;
   letter-spacing: 1px;
   color: var(--ink-muted);
@@ -357,17 +442,31 @@ body {
   transition: color 0.2s;
 }
 
-.tab-btn.active {
+.tab-btn.active,
+.tab-item.active {
   color: var(--brass-light);
 }
 
-.tab-btn.active::before {
+.tab-btn.active::before,
+.tab-item.active::before {
   content: '';
   position: absolute;
   top: 0;
   width: 24px;
   height: 2px;
   background: var(--brass);
+}
+
+.tab-num {
+  font-family: var(--font-serif);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.1;
+}
+
+.tab-label {
+  font-size: 10px;
+  letter-spacing: 1.5px;
 }
 
 .tab-svg {
@@ -391,9 +490,12 @@ body {
   padding: 20px;
 }
 
-.modal-sheet {
+.modal-sheet,
+.modal-panel {
   width: 100%;
-  max-width: 390px;
+  max-width: 440px;
+  max-height: 90vh;
+  overflow-y: auto;
   background: #181510;
   border: 1px solid var(--brass-line);
   border-radius: 12px;
@@ -416,4 +518,178 @@ body {
   letter-spacing: 1px;
   z-index: 200;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.65);
+}
+
+/* 响应式栅格布局体系 */
+.pillar-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.showcase-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.home-member-split {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 16px;
+  margin-top: 16px;
+}
+
+.home-member-split > .lacquer-card,
+.home-member-split > .parchment-card,
+.vault-cards-grid > .lacquer-card,
+.vault-cards-grid > .parchment-card {
+  margin-top: 0;
+}
+
+.booking-layout {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 16px;
+}
+
+.vault-cards-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.recharge-tiers-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.products-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.profile-subtabs {
+  grid-template-columns: repeat(5, minmax(66px, 1fr));
+  overflow-x: auto;
+}
+
+.form-two-col {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.slot-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+@media (max-width: 380px) {
+  .showcase-grid,
+  .products-grid,
+  .form-two-col {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* 平板端断点（>= 768px，如 iPad Mini / iPad） */
+@media (min-width: 768px) {
+  .top-brand-header,
+  .top-header {
+    padding: 14px 28px;
+  }
+
+  .page-scroll,
+  .page-body {
+    padding: 24px 28px 96px;
+  }
+
+  .modal-sheet,
+  .modal-panel {
+    max-width: 480px;
+    padding: 28px 26px;
+  }
+
+  .pillar-grid {
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 14px;
+  }
+
+  .showcase-grid {
+    grid-template-columns: repeat(3, 1fr);
+    gap: 14px;
+  }
+
+  .home-member-split {
+    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+    align-items: start;
+  }
+
+  .vault-cards-grid {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 16px;
+  }
+
+  .products-grid {
+    grid-template-columns: repeat(3, 1fr);
+    gap: 14px;
+  }
+
+  .slot-grid {
+    gap: 14px;
+  }
+}
+
+/* 桌面端宽屏断点（>= 1024px） */
+@media (min-width: 1024px) {
+  .mobile-shell {
+    max-width: 1180px;
+    border-left: 1px solid rgba(197, 160, 89, 0.12);
+    border-right: 1px solid rgba(197, 160, 89, 0.12);
+    box-shadow: 0 0 80px rgba(0, 0, 0, 0.95);
+  }
+
+  .top-brand-header,
+  .top-header {
+    padding: 14px 36px;
+  }
+
+  .desktop-nav {
+    display: flex;
+  }
+
+  .bottom-tabbar {
+    display: none;
+  }
+
+  .page-scroll,
+  .page-body {
+    padding: 28px 36px 48px;
+  }
+
+  .booking-layout {
+    grid-template-columns: 1.35fr 1fr;
+    gap: 20px;
+    align-items: start;
+  }
+
+  .booking-layout > .booking-side .lacquer-card {
+    margin-top: 0;
+  }
+
+  .recharge-tiers-grid {
+    grid-template-columns: repeat(4, 1fr);
+    gap: 14px;
+  }
+
+  .products-grid {
+    grid-template-columns: repeat(4, 1fr);
+  }
 }
