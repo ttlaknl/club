@@ -19,6 +19,8 @@ backups/
 .env
 .env.*
 !.env.example
+docker-compose.override.yml
+deploy-*.tar.gz
 
 # Logs & temporary files
 *.log

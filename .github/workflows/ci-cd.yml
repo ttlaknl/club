@@ -51,7 +51,7 @@ jobs:
           npm ci
           npm run build
 
-      - name: Run MySQL 8.4 Core Verification Tests (Tests 1-10)
+      - name: Run MySQL 8.4 Core Verification Tests (Tests 1-11)
         working-directory: server
         env:
           TZ: Asia/Shanghai
@@ -100,7 +100,7 @@ jobs:
           PROD_PORT: ${{ secrets.PROD_PORT || '22' }}
           PROD_USER: ${{ secrets.PROD_USER || 'root' }}
           PROD_SSH_KEY: ${{ secrets.PROD_SSH_KEY }}
-          DEPLOY_MODE: ${{ github.event.inputs.deploy_mode || vars.DEPLOY_MODE || 'baota' }}
+          DEPLOY_MODE: ${{ github.event.inputs.deploy_mode || vars.DEPLOY_MODE || 'docker' }}
           DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/www/wwwroot/clubharmony' }}
           SERVER_RESTART_CMD: ${{ vars.SERVER_RESTART_CMD || '' }}
           REPO_URL: https://github.com/${{ github.repository }}.git
@@ -115,31 +115,44 @@ jobs:
             "DEPLOY_MODE='$DEPLOY_MODE' DEPLOY_PATH='$DEPLOY_PATH' REPO_URL='$REPO_URL' BRANCH_NAME='$BRANCH_NAME' SERVER_RESTART_CMD='$SERVER_RESTART_CMD' bash -s" << 'EOF'
           set -euo pipefail
 
-          echo ">>> [1/4] 同步源码 ($BRANCH_NAME -> $DEPLOY_PATH)"
-          if [ ! -d "$DEPLOY_PATH/.git" ]; then
-            mkdir -p "$(dirname "$DEPLOY_PATH")"
-            git clone -b "$BRANCH_NAME" "$REPO_URL" "$DEPLOY_PATH"
-          else
-            cd "$DEPLOY_PATH"
-            git remote set-url origin "$REPO_URL" || true
-            git fetch origin "$BRANCH_NAME"
-            git checkout "$BRANCH_NAME"
-            git reset --hard "origin/$BRANCH_NAME"
-          fi
-
+          echo ">>> [1/5] 安全同步源码 ($BRANCH_NAME -> $DEPLOY_PATH，保留 .env / override / backups)"
+          mkdir -p "$DEPLOY_PATH"
           cd "$DEPLOY_PATH"
+          if [ ! -d "$DEPLOY_PATH/.git" ]; then
+            git init -b "$BRANCH_NAME"
+            git remote add origin "$REPO_URL"
+          else
+            git remote set-url origin "$REPO_URL" || true
+          fi
+          git fetch origin "$BRANCH_NAME"
+          git checkout -B "$BRANCH_NAME" "origin/$BRANCH_NAME"
+          git reset --hard "origin/$BRANCH_NAME"
 
           if [ "$DEPLOY_MODE" = "docker" ]; then
-            echo ">>> [2/4] 使用 Docker Compose 构建并更新容器"
-            docker compose up -d --build --remove-orphans
+            echo ">>> [2/5] 保留并热备份生产库 (绝不重置/清空 MySQL 数据卷)"
+            mkdir -p "$DEPLOY_PATH/backups"
+            if docker ps --format '{{.Names}}' | grep -qx 'clubharmony-mysql'; then
+              ROOT_PW=$(grep '^MYSQL_ROOT_PASSWORD=' .env 2>/dev/null | cut -d= -f2- || true)
+              if [ -n "$ROOT_PW" ]; then
+                docker exec clubharmony-mysql mysqldump -uroot -p"$ROOT_PW" --single-transaction --routines --triggers club_harmony 2>/dev/null | gzip > "$DEPLOY_PATH/backups/pre-deploy-$(date +%Y%m%d_%H%M%S).sql.gz" || true
+                ls -1t "$DEPLOY_PATH"/backups/pre-deploy-*.sql.gz 2>/dev/null | tail -n +11 | xargs -r rm -f || true
+              fi
+            fi
+
+            echo ">>> [3/5] 保持 MySQL 不重建，仅增量构建并更新应用容器"
+            docker compose up -d --no-recreate mysql
+            docker compose up -d --build --no-deps server admin-web client-uniapp
             docker compose restart admin-web client-uniapp
             docker image prune -f >/dev/null 2>&1 || true
-            echo ">>> [3/4] 校验健康接口"
-            for i in $(seq 1 20); do
-              if curl -fsS http://127.0.0.1:${SERVER_PORT:-13001}/api/health >/dev/null 2>&1; then
-                curl -fsS http://127.0.0.1:${SERVER_PORT:-13001}/api/health
+
+            echo ">>> [4/5] 校验后端健康接口与实时数据保留状态"
+            ENV_SERVER_PORT=$(grep '^SERVER_PORT=' .env 2>/dev/null | cut -d= -f2- || true)
+            CHECK_PORT="${ENV_SERVER_PORT:-13001}"
+            for i in $(seq 1 25); do
+              if curl -fsS "http://127.0.0.1:${CHECK_PORT}/api/health" >/dev/null 2>&1; then
+                curl -fsS "http://127.0.0.1:${CHECK_PORT}/api/health"
                 echo ""
-                echo "✅ Docker 模式部署完成"
+                echo "✅ Docker 流水线安全部署完成（数据库已完整保留，未执行任何清库/重置操作）"
                 exit 0
               fi
               sleep 2
