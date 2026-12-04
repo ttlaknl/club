@@ -134,10 +134,11 @@ jobs:
             mkdir -p "$DEPLOY_PATH/backups"
             if docker ps --format '{{.Names}}' | grep -qx 'clubharmony-mysql'; then
               ROOT_PW=$(grep '^MYSQL_ROOT_PASSWORD=' .env 2>/dev/null | cut -d= -f2- || true)
-              if [ -n "$ROOT_PW" ]; then
-                docker exec clubharmony-mysql mysqldump -uroot -p"$ROOT_PW" --single-transaction --routines --triggers club_harmony 2>/dev/null | gzip > "$DEPLOY_PATH/backups/pre-deploy-$(date +%Y%m%d_%H%M%S).sql.gz" || true
-                ls -1t "$DEPLOY_PATH"/backups/pre-deploy-*.sql.gz 2>/dev/null | tail -n +11 | xargs -r rm -f || true
-              fi
+              ROOT_PW="${ROOT_PW:-ClubHarmony_MySQL_2026!}"
+              DB_NAME=$(grep '^MYSQL_DATABASE=' .env 2>/dev/null | cut -d= -f2- || true)
+              DB_NAME="${DB_NAME:-club_harmony}"
+              docker exec clubharmony-mysql mysqldump -uroot -p"$ROOT_PW" --single-transaction --routines --triggers "$DB_NAME" 2>/dev/null | gzip > "$DEPLOY_PATH/backups/pre-deploy-$(date +%Y%m%d_%H%M%S).sql.gz" || true
+              ls -1t "$DEPLOY_PATH"/backups/pre-deploy-*.sql.gz 2>/dev/null | tail -n +11 | xargs -r rm -f || true
             fi
 
             echo ">>> [3/5] 保持 MySQL 不重建，仅增量构建并更新应用容器"

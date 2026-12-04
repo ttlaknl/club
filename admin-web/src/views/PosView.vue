@@ -5,16 +5,13 @@
       <el-col :span="14">
         <el-card shadow="never" style="margin-bottom: 18px">
           <template #header>
-            <div style="display: flex; justify-content: space-between; align-items: center">
-              <span style="font-weight: 600; letter-spacing: 1px">会所甄选名录（古树茶 · 佳酿 · 雪茄 · 私宴 · 棋牌）</span>
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap">
+              <span style="font-weight: 600; letter-spacing: 1px">会所甄选名录（按品类动态筛选）</span>
               <el-radio-group v-model="activeCat" size="small">
                 <el-radio-button value="ALL">全部</el-radio-button>
-                <el-radio-button value="TEA">古树茗茶</el-radio-button>
-                <el-radio-button value="WINE">传世佳酿</el-radio-button>
-                <el-radio-button value="CIGAR">古巴雪茄</el-radio-button>
-                <el-radio-button value="DINING">定制私宴</el-radio-button>
-                <el-radio-button value="TEAROOM">茶室雅叙</el-radio-button>
-                <el-radio-button value="MAHJONG">棋牌茗局</el-radio-button>
+                <el-radio-button v-for="cat in categories" :key="cat.code" :value="cat.code">
+                  {{ cat.name }}
+                </el-radio-button>
               </el-radio-group>
             </div>
           </template>
@@ -28,7 +25,7 @@
             >
               <div style="display: flex; justify-content: space-between; align-items: center">
                 <span style="font-size: 10px; letter-spacing: 1px; padding: 1px 5px; border: 1px solid #c5a059; color: #8c6928">
-                  {{ p.category }}
+                  {{ categoryNameMap[p.category] || p.category }}
                 </span>
                 <span style="font-size: 11px; color: var(--ink-secondary)">库藏 {{ p.stock_qty }} {{ p.unit }}</span>
               </div>
@@ -335,9 +332,16 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 import { api } from '../api';
 
 const products = ref<any[]>([]);
+const categories = ref<any[]>([]);
 const orders = ref<any[]>([]);
 const pointsRule = ref<any>({ points_to_rmb_rate: 1, max_deduct_percent: 1, is_active: 1 });
 const activeCat = ref('ALL');
+
+const categoryNameMap = computed(() => {
+  const m: Record<string, string> = {};
+  for (const c of categories.value) m[c.code] = c.name;
+  return m;
+});
 const cart = ref<any[]>([]);
 const orderMode = ref<'POS_CONSUME' | 'POINTS_EXCHANGE'>('POS_CONSUME');
 const payChannel = ref('BALANCE');
@@ -441,14 +445,16 @@ async function refreshPreview() {
 }
 
 async function loadAll() {
-  const [prods, ords, rule] = await Promise.all([
+  const [prods, ords, rule, cats] = await Promise.all([
     api.getProducts(),
     api.getOrders(),
     api.getPointsRule('ALL'),
+    api.getProductCategories().catch(() => []),
   ]);
   products.value = prods as any;
   orders.value = ords as any;
   pointsRule.value = rule || pointsRule.value;
+  categories.value = (cats as any[]) || [];
 }
 
 async function submitScanBilling() {

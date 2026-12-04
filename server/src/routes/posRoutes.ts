@@ -29,6 +29,149 @@ import {
 
 export const posRouter = Router();
 
+// 获取商品与服务品类列表
+posRouter.get(
+  '/categories',
+  asyncRoute(async (req, res) => {
+    const includeInactive = req.query.includeInactive === '1';
+    const auth = includeInactive ? await parseRequestAuth(req) : null;
+    const allowInactive = includeInactive && auth && (auth.role === 'STAFF' || auth.role === 'SUPER_ADMIN');
+    const whereSql = allowInactive ? '' : 'WHERE c.is_active = 1';
+    const rows = await db.all<any>(
+      `SELECT c.*, COALESCE(p.cnt, 0) AS product_count
+       FROM product_categories c
+       LEFT JOIN (SELECT category, COUNT(*) AS cnt FROM products GROUP BY category) p
+         ON p.category = c.code
+       ${whereSql}
+       ORDER BY c.sort_order ASC, c.id ASC`
+    );
+    res.json(rows);
+  })
+);
+
+// 新增商品品类
+posRouter.post(
+  '/categories',
+  requireStaffPermission('inventory', 'pos', 'settings'),
+  asyncRoute(async (req, res) => {
+    try {
+      const { code, name, shortName, categoryType, showInHome, sortOrder, description } = req.body || {};
+      const cleanCode = String(code || '')
+        .trim()
+        .toUpperCase();
+      const cleanName = String(name || '').trim();
+      if (!/^[A-Z0-9_]{2,32}$/.test(cleanCode)) {
+        return res.status(400).json({ error: '品类编码须为 2-32 位大写字母、数字或下划线（如 TEAWARE）' });
+      }
+      if (!cleanName) {
+        return res.status(400).json({ error: '品类名称必填' });
+      }
+      const existing = await db.get('SELECT id FROM product_categories WHERE code = ?', [cleanCode]);
+      if (existing) {
+        return res.status(400).json({ error: `品类编码 ${cleanCode} 已存在` });
+      }
+      const resolvedType = categoryType === 'SERVICE' ? 'SERVICE' : 'PHYSICAL';
+      const cleanShort = String(shortName || cleanName.slice(0, 4)).trim();
+      const info = await db.run(
+        `INSERT INTO product_categories (code, name, short_name, category_type, show_in_home, sort_order, is_system, is_active, description)
+         VALUES (?, ?, ?, ?, ?, ?, 0, 1, ?)`,
+        [
+          cleanCode,
+          cleanName,
+          cleanShort,
+          resolvedType,
+          showInHome !== undefined ? (showInHome ? 1 : 0) : resolvedType === 'PHYSICAL' ? 1 : 0,
+          Number(sortOrder ?? 100),
+          String(description || '').trim(),
+        ]
+      );
+      const created = await db.get(
+        `SELECT c.*, 0 AS product_count FROM product_categories c WHERE c.id = ?`,
+        [Number(info.lastInsertRowid)]
+      );
+      res.json(created);
+    } catch (err: any) {
+      res.status(400).json({ error: err.message });
+    }
+  })
+);
+
+// 编辑商品品类
+posRouter.put(
+  '/categories/:id',
+  requireStaffPermission('inventory', 'pos', 'settings'),
+  asyncRoute(async (req, res) => {
+    try {
+      const catId = Number(req.params.id);
+      const existing = await db.get<any>('SELECT * FROM product_categories WHERE id = ?', [catId]);
+      if (!existing) return res.status(404).json({ error: '品类不存在' });
+
+      const { name, shortName, categoryType, showInHome, sortOrder, isActive, description } = req.body || {};
+      const cleanName = String(name ?? existing.name).trim();
+      if (!cleanName) return res.status(400).json({ error: '品类名称不能为空' });
+
+      const nextType =
+        existing.is_system === 1
+          ? existing.category_type
+          : categoryType === 'SERVICE' || categoryType === 'PHYSICAL'
+          ? categoryType
+          : existing.category_type;
+
+      await db.run(
+        `UPDATE product_categories
+         SET name = ?, short_name = ?, category_type = ?, show_in_home = ?, sort_order = ?, is_active = ?, description = ?
+         WHERE id = ?`,
+        [
+          cleanName,
+          String(shortName ?? existing.short_name).trim() || cleanName.slice(0, 4),
+          nextType,
+          showInHome !== undefined ? (showInHome ? 1 : 0) : existing.show_in_home,
+          sortOrder !== undefined ? Number(sortOrder) : existing.sort_order,
+          isActive !== undefined ? (isActive ? 1 : 0) : existing.is_active,
+          description !== undefined ? String(description).trim() : existing.description,
+          catId,
+        ]
+      );
+      const updated = await db.get(
+        `SELECT c.*, (SELECT COUNT(*) FROM products p WHERE p.category = c.code) AS product_count
+         FROM product_categories c WHERE c.id = ?`,
+        [catId]
+      );
+      res.json(updated);
+    } catch (err: any) {
+      res.status(400).json({ error: err.message });
+    }
+  })
+);
+
+// 删除自定义商品品类
+posRouter.delete(
+  '/categories/:id',
+  requireStaffPermission('inventory', 'pos', 'settings'),
+  asyncRoute(async (req, res) => {
+    try {
+      const catId = Number(req.params.id);
+      const existing = await db.get<any>('SELECT * FROM product_categories WHERE id = ?', [catId]);
+      if (!existing) return res.status(404).json({ error: '品类不存在' });
+      if (existing.is_system === 1) {
+        return res.status(400).json({ error: '系统内置基础品类不可删除，您可修改其显示名称或设为停用' });
+      }
+      const cntRow = await db.get<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM products WHERE category = ?', [
+        existing.code,
+      ]);
+      if ((cntRow?.cnt || 0) > 0) {
+        return res.status(400).json({
+          error: `该品类下尚有 ${cntRow?.cnt} 项商品，请先转移或清理商品后再删除，或将其设为停用`,
+        });
+      }
+      await db.run('DELETE FROM product_categories WHERE id = ?', [catId]);
+      res.json({ success: true });
+    } catch (err: any) {
+      res.status(400).json({ error: err.message });
+    }
+  })
+);
+
 // 获取当前生效的积分抵扣/兑换比例规则
 posRouter.get(
   '/points-rule',
@@ -78,9 +221,17 @@ posRouter.post(
         description,
       } = req.body;
       const cleanName = String(name || '').trim();
-      if (!cleanName || !category) {
+      const cleanCategory = String(category || '').trim().toUpperCase();
+      if (!cleanName || !cleanCategory) {
         return res.status(400).json({ error: '商品品类与商品名称必填' });
       }
+      const catRow = await db.get<any>('SELECT * FROM product_categories WHERE code = ?', [cleanCategory]);
+      if (!catRow) {
+        return res.status(400).json({ error: `未找到品类 ${cleanCategory}，请先在「商品品类管理」中创建` });
+      }
+      const isServiceCat =
+        catRow.category_type === 'SERVICE' ||
+        ['DINING', 'MAHJONG', 'TEAROOM', 'SERVICE'].includes(cleanCategory);
       const numPrice = Number(price || 0);
       const numCost = costPrice !== undefined ? Number(costPrice) : Math.round(numPrice * 0.55);
       const initQty = Math.max(0, Number(stockQty ?? 0));
@@ -91,7 +242,7 @@ posRouter.post(
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             skuCode || `SKU-${Date.now()}`,
-            category,
+            cleanCategory,
             subCategory || '',
             cleanName,
             vintageOrOrigin || '',
@@ -107,7 +258,7 @@ posRouter.post(
         );
 
         const productId = Number(info.lastInsertRowid);
-        if (initQty > 0 && !['DINING', 'MAHJONG', 'TEAROOM', 'SERVICE'].includes(String(category).toUpperCase())) {
+        if (initQty > 0 && !isServiceCat) {
           await db.run(
             `INSERT INTO inventory_logs (log_no, product_id, product_name, change_type, change_qty, stock_before, stock_after, unit_cost, remark, operator_name)
              VALUES (?, ?, ?, 'PURCHASE_IN', ?, 0, ?, ?, '新品建档初始入库', ?)`,
@@ -161,6 +312,12 @@ posRouter.put(
       const cleanName = String(name ?? existing.name).trim();
       if (!cleanName) return res.status(400).json({ error: '商品名称不能为空' });
 
+      const cleanCat = category !== undefined ? String(category).trim().toUpperCase() : existing.category;
+      if (category !== undefined) {
+        const catRow = await db.get('SELECT id FROM product_categories WHERE code = ?', [cleanCat]);
+        if (!catRow) return res.status(400).json({ error: `未找到品类 ${cleanCat}` });
+      }
+
       const nextStatus = status === 'INACTIVE' || status === 'ACTIVE' ? status : existing.status;
 
       await db.run(
@@ -170,7 +327,7 @@ posRouter.put(
              support_custody = ?, description = ?, status = ?
          WHERE id = ?`,
         [
-          category ?? existing.category,
+          cleanCat,
           subCategory ?? existing.sub_category,
           cleanName,
           vintageOrOrigin ?? existing.vintage_or_origin,

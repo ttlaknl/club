@@ -50,10 +50,15 @@ export const clientApi = {
   ): Promise<any> => http.post(`/members/${id}/wechat/bind`, data) as any,
   unbindWechat: (id: number): Promise<any> => http.post(`/members/${id}/wechat/unbind`) as any,
   getMe: (): Promise<any> => http.get('/members/me') as any,
-  sendSmsCode: (data: { memberId?: number; phone?: string; purpose?: 'SMS_LOGIN_CODE' | 'SMS_VERIFY_CODE' }): Promise<any> =>
-    http.post('/members/send-sms-code', data) as any,
+  sendSmsCode: (data: {
+    memberId?: number;
+    phone?: string;
+    purpose?: 'SMS_LOGIN_CODE' | 'SMS_RESET_PWD' | 'SMS_VERIFY_CODE';
+  }): Promise<any> => http.post('/members/send-sms-code', data) as any,
   smsLogin: (data: { phone: string; code: string; wxBindToken?: string }): Promise<any> =>
     http.post('/members/sms-login', data) as any,
+  resetPayPassword: (data: { phone: string; code: string; newPassword: string }): Promise<any> =>
+    http.post('/members/reset-pay-password', data) as any,
   miniappLogin: (data: { code?: string; wxOpenId?: string; wxUnionId?: string }): Promise<any> =>
     http.post('/members/wechat-miniapp/login', data) as any,
   miniappPhoneLogin: (data: {
@@ -98,6 +103,10 @@ export const clientApi = {
     id: number,
     data: { oldPassword: string; newPassword: string }
   ): Promise<any> => http.put(`/members/${id}/pay-password`, data) as any,
+  resetPayPasswordBySms: (
+    id: number,
+    data: { code: string; newPassword: string }
+  ): Promise<any> => http.post(`/members/${id}/reset-pay-password-by-sms`, data) as any,
 
   // 预订与我的行程
   getAvailability: (date: string): Promise<any> =>
@@ -109,7 +118,8 @@ export const clientApi = {
   joinWaitlist: (data: any): Promise<any> => http.post('/bookings/waitlist', data) as any,
   cancelWaitlist: (id: number): Promise<any> => http.post(`/bookings/waitlist/${id}/cancel`) as any,
 
-  // 商品、在线购藏与积分兑换
+  // 商品、品类、在线购藏与积分兑换
+  getProductCategories: (): Promise<any[]> => http.get('/pos/categories') as any,
   getProducts: (category?: string): Promise<any[]> =>
     http.get('/pos/products', { params: { category } }) as any,
   getPointsRule: (): Promise<any> => http.get('/pos/points-rule') as any,

@@ -825,28 +825,48 @@ const submittingDeposit = ref(false);
 let pollTimer: any = null;
 let scanPayPollTimer: any = null;
 
-const categoryTabs = [
-  { key: 'ALL', label: '全部' },
-  { key: 'DINING', label: '餐饮' },
-  { key: 'TEAROOM', label: '茶室' },
-  { key: 'MAHJONG', label: '棋牌' },
-  { key: 'CIGAR', label: '雪茄' },
-  { key: 'WINE', label: '佳酿' },
-  { key: 'TEA', label: '名茶' },
-  { key: 'GIFT', label: '雅礼' },
-];
+const productCategories = ref<any[]>([]);
 
-const categoryNameMap: Record<string, string> = {
-  ALL: '全部',
-  DINING: '私房餐饮',
-  TEAROOM: '茶室雅叙',
-  MAHJONG: '棋牌包厢',
-  CIGAR: '雪茄',
-  WINE: '佳酿',
-  TEA: '名茶',
-  GIFT: '雅礼',
-  SERVICE: '专属服务',
-};
+const categoryTabs = computed(() => {
+  const base = [{ key: 'ALL', label: '全部' }];
+  if (productCategories.value.length > 0) {
+    return [
+      ...base,
+      ...productCategories.value.map((c) => ({
+        key: c.code,
+        label: c.short_name || c.name,
+      })),
+    ];
+  }
+  return [
+    ...base,
+    { key: 'DINING', label: '餐饮' },
+    { key: 'TEAROOM', label: '茶室' },
+    { key: 'MAHJONG', label: '棋牌' },
+    { key: 'CIGAR', label: '雪茄' },
+    { key: 'WINE', label: '佳酿' },
+    { key: 'TEA', label: '名茶' },
+    { key: 'GIFT', label: '雅礼' },
+  ];
+});
+
+const categoryNameMap = computed<Record<string, string>>(() => {
+  const m: Record<string, string> = {
+    ALL: '全部',
+    DINING: '私房餐饮',
+    TEAROOM: '茶室雅叙',
+    MAHJONG: '棋牌包厢',
+    CIGAR: '雪茄',
+    WINE: '佳酿',
+    TEA: '名茶',
+    GIFT: '雅礼',
+    SERVICE: '专属服务',
+  };
+  for (const c of productCategories.value) {
+    m[c.code] = c.name;
+  }
+  return m;
+});
 
 const specialServiceCategories = [
   { key: 'DINING' as const, label: '私房餐饮' },
@@ -1032,13 +1052,14 @@ watch(
 );
 
 async function loadAll() {
-  const [mems, prods, vens, camps, ords, rule] = await Promise.all([
+  const [mems, prods, vens, camps, ords, rule, cats] = await Promise.all([
     api.getMembers(),
     api.getProducts(),
     api.getVenues().catch(() => []),
     api.getCampaigns(),
     api.getOrders(),
     api.getPointsRule().catch(() => ({ points_to_rmb_rate: 0.1, max_deduct_percent: 0.3 })),
+    api.getProductCategories().catch(() => []),
   ]);
   members.value = mems as any;
   products.value = prods as any;
@@ -1046,6 +1067,7 @@ async function loadAll() {
   campaigns.value = camps as any;
   recentOrders.value = (ords as any[]).slice(0, 12);
   pointsRule.value = rule;
+  productCategories.value = (cats as any[]) || [];
 
   if (rechargeCampaigns.value.length > 0 && !depositForm.value.campaignId) {
     selectDepositCampaign(rechargeCampaigns.value[0]);

@@ -917,21 +917,29 @@ adminRouter.get(
   '/inventory/overview',
   requireStaffPermission('inventory', 'custody', 'settings'),
   asyncRoute(async (_req, res) => {
-    const products = await db.all<any>('SELECT * FROM products ORDER BY status ASC, category ASC, id ASC');
+    const [products, categories] = await Promise.all([
+      db.all<any>('SELECT * FROM products ORDER BY status ASC, category ASC, id ASC'),
+      db.all<any>('SELECT * FROM product_categories ORDER BY sort_order ASC, id ASC'),
+    ]);
 
-    const enrichedProducts = products.map((p) => ({
-      ...p,
-      isLowStock:
-        p.status === 'ACTIVE' &&
-        p.category !== 'DINING' &&
-        p.category !== 'MAHJONG' &&
-        p.stock_qty <= (p.min_safety_stock || 10),
-      stockValue: Number(((p.cost_price || p.price * 0.55) * p.stock_qty).toFixed(2)),
-    }));
+    const serviceCatSet = new Set<string>(['DINING', 'MAHJONG', 'TEAROOM', 'SERVICE']);
+    for (const c of categories) {
+      if (c.category_type === 'SERVICE') {
+        serviceCatSet.add(String(c.code || '').toUpperCase());
+      }
+    }
 
-    const physicalProducts = enrichedProducts.filter(
-      (p) => p.status === 'ACTIVE' && p.category !== 'DINING' && p.category !== 'MAHJONG'
-    );
+    const enrichedProducts = products.map((p) => {
+      const isSvc = serviceCatSet.has(String(p.category || '').toUpperCase());
+      return {
+        ...p,
+        isServiceCategory: isSvc,
+        isLowStock: p.status === 'ACTIVE' && !isSvc && p.stock_qty <= (p.min_safety_stock || 10),
+        stockValue: Number(((p.cost_price || p.price * 0.55) * p.stock_qty).toFixed(2)),
+      };
+    });
+
+    const physicalProducts = enrichedProducts.filter((p) => p.status === 'ACTIVE' && !p.isServiceCategory);
     const totalValuation = physicalProducts.reduce((sum, p) => sum + p.stockValue, 0);
     const lowStockCount = physicalProducts.filter((p) => p.isLowStock).length;
 
@@ -945,6 +953,7 @@ adminRouter.get(
         totalValuation: Number(totalValuation.toFixed(2)),
         totalStocktakes: stocktakes.length,
       },
+      categories,
       products: enrichedProducts,
       logs,
       stocktakes,

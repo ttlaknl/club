@@ -52,16 +52,16 @@
           <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap">
             <el-radio-group v-model="catFilter" size="small">
               <el-radio-button value="ALL">全部实物</el-radio-button>
-              <el-radio-button value="TEA">古树茗茶</el-radio-button>
-              <el-radio-button value="WINE">传世佳酿</el-radio-button>
-              <el-radio-button value="CIGAR">古巴雪茄</el-radio-button>
-              <el-radio-button value="GIFT">积分礼盒</el-radio-button>
-              <el-radio-button value="SERVICES">私宴/棋牌</el-radio-button>
+              <el-radio-button v-for="cat in physicalCategories" :key="cat.code" :value="cat.code">
+                {{ cat.short_name || cat.name }}
+              </el-radio-button>
+              <el-radio-button value="SERVICES">会所服务</el-radio-button>
             </el-radio-group>
             <el-checkbox v-model="onlyLowStock">仅看低库存预警</el-checkbox>
             <el-checkbox v-model="showInactive">显示已下架</el-checkbox>
           </div>
           <div style="display: flex; gap: 8px">
+            <el-button size="small" @click="activeTab = 'categories'">管理品类</el-button>
             <el-button type="warning" plain size="small" @click="openNewStocktakeModal">发起实物盘点平账</el-button>
             <el-button type="primary" size="small" @click="openCreateSkuModal">新增商品 SKU</el-button>
           </div>
@@ -69,7 +69,11 @@
 
         <el-table :data="filteredProducts" size="small" stripe>
           <el-table-column prop="sku_code" label="SKU 编码" width="110" />
-          <el-table-column prop="category" label="品类" width="75" />
+          <el-table-column label="品类" width="95">
+            <template #default="{ row }">
+              <el-tag size="small" effect="plain">{{ categoryNameMap[row.category] || row.category }}</el-tag>
+            </template>
+          </el-table-column>
           <el-table-column label="藏品/商品名称" min-width="180">
             <template #default="{ row }">
               <span :style="{ color: row.status === 'INACTIVE' ? '#999' : 'inherit' }">{{ row.name }}</span>
@@ -200,6 +204,73 @@
           <el-table-column prop="created_at" label="时间" width="155" />
         </el-table>
       </el-tab-pane>
+
+      <!-- Tab 4: 商品与服务品类管理 -->
+      <el-tab-pane label="商品品类管理 (Categories)" name="categories">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; flex-wrap: wrap; gap: 10px">
+          <span style="font-size: 12px; color: var(--ink-secondary)">
+            可自定义扩充茶器、参茸滋补、洋酒或包房服务品类；启用后将自动同步至「库存建档」「案头/手机收银台」及「会员端首页馆藏」。
+          </span>
+          <el-button type="primary" size="small" @click="openCreateCategoryModal">新增商品品类</el-button>
+        </div>
+
+        <el-table :data="categories" size="small" stripe>
+          <el-table-column prop="sort_order" label="排序" width="65" />
+          <el-table-column prop="code" label="品类编码" width="115" />
+          <el-table-column label="品类名称" min-width="140">
+            <template #default="{ row }">
+              <strong>{{ row.name }}</strong>
+              <el-tag v-if="row.is_system === 1" size="small" type="info" style="margin-left: 6px">内置</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="short_name" label="筛选简称" width="90" />
+          <el-table-column label="品类性质" width="110">
+            <template #default="{ row }">
+              <el-tag size="small" :type="row.category_type === 'SERVICE' ? 'warning' : 'success'">
+                {{ row.category_type === 'SERVICE' ? '会所服务' : '实物商品' }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="首页馆藏展示" width="115">
+            <template #default="{ row }">
+              <el-tag size="small" :type="row.show_in_home === 1 ? 'primary' : 'info'">
+                {{ row.show_in_home === 1 ? '展示 Tab' : '不展示' }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="product_count" label="关联商品数" width="95" />
+          <el-table-column label="状态" width="85">
+            <template #default="{ row }">
+              <el-tag size="small" :type="row.is_active === 1 ? 'success' : 'danger'">
+                {{ row.is_active === 1 ? '启用中' : '已停用' }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="description" label="品类说明" min-width="170" />
+          <el-table-column label="操作" width="180" fixed="right">
+            <template #default="{ row }">
+              <el-button type="primary" link size="small" @click="openEditCategoryModal(row)">编辑</el-button>
+              <el-button
+                :type="row.is_active === 1 ? 'warning' : 'success'"
+                link
+                size="small"
+                @click="toggleCategoryActive(row)"
+              >
+                {{ row.is_active === 1 ? '停用' : '启用' }}
+              </el-button>
+              <el-button
+                v-if="row.is_system !== 1"
+                type="danger"
+                link
+                size="small"
+                @click="handleDeleteCategory(row)"
+              >
+                删除
+              </el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </el-tab-pane>
     </el-tabs>
 
     <!-- 1. 采购入库 / 报损出库弹窗 -->
@@ -239,11 +310,14 @@
       <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; flex-wrap: wrap; gap: 8px">
         <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap; flex: 1; min-width: 0">
           <span>盘点品类范围：</span>
-          <el-select v-model="stocktakeScope" size="small" style="width: 140px" @change="initStocktakeItems">
+          <el-select v-model="stocktakeScope" size="small" style="width: 165px" @change="initStocktakeItems">
             <el-option label="全部实物库藏" value="ALL" />
-            <el-option label="古树茗茶 (TEA)" value="TEA" />
-            <el-option label="传世佳酿 (WINE)" value="WINE" />
-            <el-option label="古巴雪茄 (CIGAR)" value="CIGAR" />
+            <el-option
+              v-for="cat in physicalCategories"
+              :key="cat.code"
+              :label="`${cat.name} (${cat.code})`"
+              :value="cat.code"
+            />
           </el-select>
           <el-input v-model="stocktakeRemark" size="small" placeholder="盘点说明（如：月末酒窖与雪茄房例行盘点）" style="width: 100%; max-width: 280px" />
         </div>
@@ -327,13 +401,12 @@
           <el-col :span="10">
             <el-form-item label="品类">
               <el-select v-model="skuForm.category" style="width: 100%">
-                <el-option label="古树茗茶 (TEA)" value="TEA" />
-                <el-option label="传世佳酿 (WINE)" value="WINE" />
-                <el-option label="古巴雪茄 (CIGAR)" value="CIGAR" />
-                <el-option label="积分好礼 (GIFT)" value="GIFT" />
-                <el-option label="定制私宴 (DINING)" value="DINING" />
-                <el-option label="茶室雅叙 (TEAROOM)" value="TEAROOM" />
-                <el-option label="棋牌茶叙 (MAHJONG)" value="MAHJONG" />
+                <el-option
+                  v-for="cat in activeCategories"
+                  :key="cat.code"
+                  :label="`${cat.name} (${cat.code})`"
+                  :value="cat.code"
+                />
               </el-select>
             </el-form-item>
           </el-col>
@@ -392,19 +465,81 @@
         <el-button type="primary" @click="submitSku">{{ editingSkuId ? '保存修改' : '确认建档' }}</el-button>
       </template>
     </el-dialog>
+
+    <!-- 5. 新增 / 编辑商品品类弹窗 -->
+    <el-dialog v-model="catDialog" :title="editingCatId ? '编辑商品品类' : '新增商品 / 服务品类'" width="480px">
+      <el-form label-width="110px" size="small" @submit.prevent="submitCategory">
+        <el-form-item label="品类编码">
+          <el-input
+            v-model="catForm.code"
+            :disabled="Boolean(editingCatId)"
+            placeholder="大写字母/数字/下划线，如 TEAWARE"
+          />
+        </el-form-item>
+        <el-form-item label="品类全称">
+          <el-input v-model="catForm.name" placeholder="如：紫砂茶器" />
+        </el-form-item>
+        <el-form-item label="筛选简称">
+          <el-input v-model="catForm.shortName" placeholder="2-4字，如：茶器（用于Tab及按钮显示）" />
+        </el-form-item>
+        <el-form-item label="品类性质">
+          <el-radio-group v-model="catForm.categoryType" :disabled="Boolean(editingCatIsSystem)">
+            <el-radio-button value="PHYSICAL">实物商品（计入库藏）</el-radio-button>
+            <el-radio-button value="SERVICE">会所服务（不扣实物库存）</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item label="首页馆藏展示">
+          <el-switch v-model="catForm.showInHome" active-text="在会员端首页「馆藏雅赏」生成 Tab" />
+        </el-form-item>
+        <el-form-item label="排序权重">
+          <el-input-number v-model="catForm.sortOrder" :min="0" :max="999" />
+          <span style="font-size: 11px; color: var(--ink-secondary); margin-left: 8px">数字越小越靠前</span>
+        </el-form-item>
+        <el-form-item label="品类说明">
+          <el-input v-model="catForm.description" placeholder="选填，描述该品类主要商品范围" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="catDialog = false">取消</el-button>
+        <el-button type="primary" :loading="catSaving" @click="submitCategory">
+          {{ editingCatId ? '保存修改' : '确认创建' }}
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
-import { ElMessage } from 'element-plus';
+import { ElMessage, ElMessageBox } from 'element-plus';
 import { api } from '../api';
 
 const activeTab = ref('stock');
-const overview = ref<any>({ summary: {}, products: [], logs: [], stocktakes: [] });
+const overview = ref<any>({ summary: {}, categories: [], products: [], logs: [], stocktakes: [] });
+const categories = ref<any[]>([]);
 const catFilter = ref('ALL');
 const onlyLowStock = ref(false);
 const showInactive = ref(false);
+
+const categoryNameMap = computed(() => {
+  const m: Record<string, string> = {};
+  for (const c of categories.value) {
+    m[c.code] = c.name;
+  }
+  return m;
+});
+
+const activeCategories = computed(() => categories.value.filter((c) => c.is_active === 1));
+const physicalCategories = computed(() =>
+  activeCategories.value.filter((c) => c.category_type !== 'SERVICE')
+);
+const serviceCatCodeSet = computed(() => {
+  const set = new Set<string>(['DINING', 'MAHJONG', 'TEAROOM', 'SERVICE']);
+  for (const c of categories.value) {
+    if (c.category_type === 'SERVICE') set.add(c.code);
+  }
+  return set;
+});
 
 const logTypeLabels: Record<string, string> = {
   PURCHASE_IN: '采购入库',
@@ -417,10 +552,11 @@ const logTypeLabels: Record<string, string> = {
 const filteredProducts = computed(() => {
   return (overview.value.products || []).filter((p: any) => {
     if (!showInactive.value && p.status === 'INACTIVE') return false;
+    const isSvc = p.isServiceCategory || serviceCatCodeSet.value.has(p.category);
     if (catFilter.value === 'SERVICES') {
-      return ['DINING', 'MAHJONG', 'TEAROOM', 'SERVICE'].includes(p.category);
+      return isSvc;
     }
-    if (['DINING', 'MAHJONG', 'TEAROOM', 'SERVICE'].includes(p.category)) return false;
+    if (isSvc) return false;
     if (catFilter.value !== 'ALL' && p.category !== catFilter.value) return false;
     if (onlyLowStock.value && !p.isLowStock) return false;
     return true;
@@ -521,7 +657,117 @@ async function toggleProductStatus(row: any) {
 }
 
 async function loadAll() {
-  overview.value = await api.getInventoryOverview();
+  const [ov, cats] = await Promise.all([
+    api.getInventoryOverview(),
+    api.getProductCategories(true),
+  ]);
+  overview.value = ov;
+  categories.value = (cats as any[]) || (ov as any).categories || [];
+}
+
+// 品类管理弹窗
+const catDialog = ref(false);
+const catSaving = ref(false);
+const editingCatId = ref<number | null>(null);
+const editingCatIsSystem = ref(false);
+const catForm = ref({
+  code: '',
+  name: '',
+  shortName: '',
+  categoryType: 'PHYSICAL' as 'PHYSICAL' | 'SERVICE',
+  showInHome: true,
+  sortOrder: 100,
+  description: '',
+});
+
+function openCreateCategoryModal() {
+  editingCatId.value = null;
+  editingCatIsSystem.value = false;
+  catForm.value = {
+    code: '',
+    name: '',
+    shortName: '',
+    categoryType: 'PHYSICAL',
+    showInHome: true,
+    sortOrder: 100,
+    description: '',
+  };
+  catDialog.value = true;
+}
+
+function openEditCategoryModal(row: any) {
+  editingCatId.value = row.id;
+  editingCatIsSystem.value = row.is_system === 1;
+  catForm.value = {
+    code: row.code,
+    name: row.name,
+    shortName: row.short_name || '',
+    categoryType: row.category_type === 'SERVICE' ? 'SERVICE' : 'PHYSICAL',
+    showInHome: row.show_in_home === 1,
+    sortOrder: Number(row.sort_order ?? 100),
+    description: row.description || '',
+  };
+  catDialog.value = true;
+}
+
+async function submitCategory() {
+  if (!catForm.value.name.trim()) {
+    ElMessage.warning('请填写品类名称');
+    return;
+  }
+  catSaving.value = true;
+  try {
+    if (editingCatId.value) {
+      await api.updateProductCategory(editingCatId.value, {
+        name: catForm.value.name.trim(),
+        shortName: catForm.value.shortName.trim(),
+        categoryType: catForm.value.categoryType,
+        showInHome: catForm.value.showInHome,
+        sortOrder: catForm.value.sortOrder,
+        description: catForm.value.description.trim(),
+      });
+      ElMessage.success('品类信息已更新');
+    } else {
+      await api.createProductCategory({
+        code: catForm.value.code.trim().toUpperCase(),
+        name: catForm.value.name.trim(),
+        shortName: catForm.value.shortName.trim(),
+        categoryType: catForm.value.categoryType,
+        showInHome: catForm.value.showInHome,
+        sortOrder: catForm.value.sortOrder,
+        description: catForm.value.description.trim(),
+      });
+      ElMessage.success('新品类创建成功');
+    }
+    catDialog.value = false;
+    await loadAll();
+  } catch (e: any) {
+    ElMessage.error(e.message);
+  } finally {
+    catSaving.value = false;
+  }
+}
+
+async function toggleCategoryActive(row: any) {
+  const nextActive = row.is_active !== 1;
+  try {
+    await api.updateProductCategory(row.id, { isActive: nextActive });
+    ElMessage.success(nextActive ? `品类「${row.name}」已启用` : `品类「${row.name}」已停用`);
+    await loadAll();
+  } catch (e: any) {
+    ElMessage.error(e.message);
+  }
+}
+
+async function handleDeleteCategory(row: any) {
+  try {
+    await ElMessageBox.confirm(`确认删除自定义品类「${row.name} (${row.code})」？`, '删除品类确认');
+    await api.deleteProductCategory(row.id);
+    ElMessage.success('品类已删除');
+    await loadAll();
+  } catch (e: any) {
+    if (e !== 'cancel') ElMessage.error(e.message);
+  }
 }
 
 function openAdjustModal(row: any, changeType: string) {
@@ -559,7 +805,8 @@ function openNewStocktakeModal() {
 
 function initStocktakeItems() {
   const list = (overview.value.products || []).filter((p: any) => {
-    if (['DINING', 'MAHJONG', 'TEAROOM', 'SERVICE'].includes(p.category)) return false;
+    const isSvc = p.isServiceCategory || serviceCatCodeSet.value.has(p.category);
+    if (isSvc) return false;
     if (stocktakeScope.value !== 'ALL' && p.category !== stocktakeScope.value) return false;
     return true;
   });

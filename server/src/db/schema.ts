@@ -594,6 +594,21 @@ export async function initSchema(): Promise<void> {
       INDEX idx_pay_orders_member (member_id, status),
       CONSTRAINT fk_pay_orders_member FOREIGN KEY (member_id) REFERENCES members(id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+    -- 33. 商品与服务品类管理表
+    CREATE TABLE IF NOT EXISTS product_categories (
+      id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+      code VARCHAR(32) NOT NULL UNIQUE,
+      name VARCHAR(64) NOT NULL,
+      short_name VARCHAR(32) NOT NULL DEFAULT '',
+      category_type VARCHAR(16) NOT NULL DEFAULT 'PHYSICAL',
+      show_in_home TINYINT NOT NULL DEFAULT 1,
+      sort_order INT NOT NULL DEFAULT 0,
+      is_system TINYINT NOT NULL DEFAULT 0,
+      is_active TINYINT NOT NULL DEFAULT 1,
+      description VARCHAR(255) NOT NULL DEFAULT '',
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
   `);
 
   // 兼容已存在旧表结构时的平滑补齐字段

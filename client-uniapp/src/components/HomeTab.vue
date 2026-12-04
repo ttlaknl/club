@@ -176,7 +176,11 @@
 
       <div
         class="segmented-bar"
-        :style="{ gridTemplateColumns: `repeat(${visibleCollectionTabs.length}, 1fr)`, marginBottom: '12px' }"
+        :style="{
+          gridTemplateColumns: `repeat(${Math.max(1, visibleCollectionTabs.length)}, minmax(68px, 1fr))`,
+          marginBottom: '12px',
+          overflowX: 'auto',
+        }"
       >
         <div
           v-for="tab in visibleCollectionTabs"
@@ -925,6 +929,7 @@ const props = defineProps<{
   overview?: any;
   clubSettings?: any;
   publicProducts?: any[];
+  publicCategories?: any[];
   publicVenues?: any[];
   gatewayStatus?: any;
   isLoggedIn?: boolean;
@@ -977,27 +982,54 @@ function venueCategoryLabel(v: any): string {
   return '独立棋牌雅室';
 }
 
-const collectionTabs = [
+const fallbackCollectionTabs = [
   { key: 'CIGAR', label: '雪茄' },
   { key: 'WINE', label: '佳酿' },
   { key: 'TEA', label: '名茶' },
   { key: 'GIFT', label: '雅礼' },
-] as const;
+];
 
-type CollectionCategory = (typeof collectionTabs)[number]['key'];
-const activeCollectionTab = ref<CollectionCategory>('CIGAR');
+const homeCategoryDefs = computed(() => {
+  const cats = props.publicCategories || [];
+  if (cats.length > 0) {
+    return cats
+      .filter((c) => c.is_active === 1 && c.category_type !== 'SERVICE' && c.show_in_home === 1)
+      .map((c) => ({
+        key: c.code,
+        label: c.short_name || c.name,
+        fullName: c.name,
+      }));
+  }
+  return fallbackCollectionTabs.map((t) => ({ ...t, fullName: t.label }));
+});
+
+const activeCollectionTab = ref<string>('CIGAR');
+
+const visibleCategoryKeySet = computed(() => new Set(homeCategoryDefs.value.map((c) => c.key)));
 
 const collectionProducts = computed(() =>
-  (props.publicProducts || []).filter((p) => ['CIGAR', 'WINE', 'TEA', 'GIFT'].includes(p.category))
+  (props.publicProducts || []).filter((p) => visibleCategoryKeySet.value.has(p.category))
 );
 
 const visibleCollectionTabs = computed(() =>
-  collectionTabs.filter((t) => t.key !== 'GIFT' || countByCategory('GIFT') > 0)
+  homeCategoryDefs.value.filter(
+    (t) => ['CIGAR', 'WINE', 'TEA'].includes(t.key) || countByCategory(t.key) > 0
+  )
+);
+
+watch(
+  visibleCollectionTabs,
+  (tabs) => {
+    if (tabs.length > 0 && !tabs.some((t) => t.key === activeCollectionTab.value)) {
+      activeCollectionTab.value = tabs[0].key;
+    }
+  },
+  { immediate: true }
 );
 
 const collectionTotalCount = computed(() => collectionProducts.value.length);
 
-function countByCategory(cat: CollectionCategory): number {
+function countByCategory(cat: string): number {
   return collectionProducts.value.filter((p) => p.category === cat).length;
 }
 
@@ -1006,6 +1038,8 @@ const activeTabProducts = computed(() =>
 );
 
 function categoryLabel(cat: string): string {
+  const found = (props.publicCategories || []).find((c) => c.code === cat);
+  if (found?.name) return found.name;
   const map: Record<string, string> = {
     TEA: '古树名茶',
     WINE: '佳酿窖藏',

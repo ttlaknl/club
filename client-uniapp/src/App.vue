@@ -87,6 +87,7 @@
         :overview="overviewData"
         :club-settings="clubSettings"
         :public-products="publicProducts"
+        :public-categories="publicCategories"
         :public-venues="publicVenues"
         :gateway-status="gatewayPublicStatus"
         :is-logged-in="Boolean(currentMemberId)"
@@ -242,7 +243,7 @@
         <form v-if="authMode === 'LOGIN'" @submit.prevent="submitLogin">
           <div
             v-if="gatewayPublicStatus.authPolicy?.smsQuickLoginEnabled !== false"
-            style="display: flex; gap: 12px; margin-bottom: 12px; font-size: 12px"
+            style="display: flex; gap: 12px; margin-bottom: 12px; font-size: 12px; align-items: center"
           >
             <span
               style="cursor: pointer; padding-bottom: 3px"
@@ -264,22 +265,50 @@
             >
               短信验证码一键登录
             </span>
+            <span
+              style="cursor: pointer; padding-bottom: 3px; margin-left: auto"
+              :style="{
+                color: loginMethod === 'RESET_PWD' ? 'var(--brass-light)' : 'var(--ink-muted)',
+                borderBottom: loginMethod === 'RESET_PWD' ? '2px solid var(--brass)' : 'none',
+              }"
+              @click="loginMethod = 'RESET_PWD'"
+            >
+              忘记密码
+            </span>
+          </div>
+
+          <div
+            v-if="loginMethod === 'RESET_PWD' && gatewayPublicStatus.authPolicy?.smsQuickLoginEnabled === false"
+            style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; font-size: 12px"
+          >
+            <span style="color: var(--brass-light)">短信验证重设 6 位安全密码</span>
+            <span style="color: var(--ink-secondary); cursor: pointer" @click="loginMethod = 'PASSWORD'">
+              ← 返回密码登录
+            </span>
           </div>
 
           <div style="margin-bottom: 14px">
             <label class="field-label">
-              {{ loginMethod === 'SMS' ? '11位手机号码' : '11位手机号码 / 会籍编号' }}
+              {{ loginMethod === 'PASSWORD' ? '11位手机号码 / 会籍编号' : '11位注册手机号码' }}
             </label>
             <input
               v-model="loginForm.phone"
               class="club-input"
               autocomplete="username"
-              :placeholder="loginMethod === 'SMS' ? '请输入注册的11位手机号' : '请输入注册手机号或 VIP 会籍编号'"
+              :placeholder="loginMethod === 'PASSWORD' ? '请输入注册手机号或 VIP 会籍编号' : '请输入注册的11位手机号'"
             />
           </div>
 
           <div v-if="loginMethod === 'PASSWORD'" style="margin-bottom: 18px">
-            <label class="field-label">6位独立安全密码</label>
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px">
+              <label class="field-label" style="margin-bottom: 0">6位独立安全密码</label>
+              <span
+                style="font-size: 11px; color: var(--brass); cursor: pointer"
+                @click="loginMethod = 'RESET_PWD'"
+              >
+                忘记密码？短信重设
+              </span>
+            </div>
             <input
               v-model="loginForm.payPassword"
               type="password"
@@ -291,7 +320,7 @@
             />
           </div>
 
-          <div v-else style="margin-bottom: 18px">
+          <div v-else-if="loginMethod === 'SMS'" style="margin-bottom: 18px">
             <label class="field-label">6位短信验证码</label>
             <div style="display: flex; gap: 8px">
               <input
@@ -306,12 +335,62 @@
                 class="btn-ghost"
                 style="white-space: nowrap; padding: 0 12px; font-size: 12px"
                 :disabled="smsCooldown > 0"
-                @click="sendLoginSmsCode"
+                @click="sendLoginSmsCode('SMS_LOGIN_CODE')"
               >
                 {{ smsCooldown > 0 ? `${smsCooldown}s 后重发` : '获取验证码' }}
               </button>
             </div>
           </div>
+
+          <template v-else>
+            <div style="margin-bottom: 12px">
+              <label class="field-label">6位短信验证码</label>
+              <div style="display: flex; gap: 8px">
+                <input
+                  v-model="resetPwdForm.code"
+                  maxlength="6"
+                  class="club-input"
+                  style="flex: 1; letter-spacing: 4px; font-family: var(--font-num)"
+                  placeholder="6位验证码"
+                />
+                <button
+                  type="button"
+                  class="btn-ghost"
+                  style="white-space: nowrap; padding: 0 12px; font-size: 12px"
+                  :disabled="smsCooldown > 0"
+                  @click="sendLoginSmsCode('SMS_RESET_PWD')"
+                >
+                  {{ smsCooldown > 0 ? `${smsCooldown}s 后重发` : '获取验证码' }}
+                </button>
+              </div>
+            </div>
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 16px">
+              <div>
+                <label class="field-label">新6位安全密码</label>
+                <input
+                  v-model="resetPwdForm.newPassword"
+                  type="password"
+                  maxlength="6"
+                  autocomplete="new-password"
+                  class="club-input"
+                  style="letter-spacing: 4px; font-family: var(--font-num)"
+                  placeholder="6位纯数字"
+                />
+              </div>
+              <div>
+                <label class="field-label">确认新密码</label>
+                <input
+                  v-model="resetPwdForm.confirmPassword"
+                  type="password"
+                  maxlength="6"
+                  autocomplete="new-password"
+                  class="club-input"
+                  style="letter-spacing: 4px; font-family: var(--font-num)"
+                  placeholder="再次输入"
+                />
+              </div>
+            </div>
+          </template>
 
           <button
             type="submit"
@@ -319,11 +398,19 @@
             style="width: 100%; padding: 12px; font-size: 14px"
             :disabled="authSubmitting"
           >
-            {{ authSubmitting ? '正在核验会籍...' : (pendingWxBindToken ? '登录并绑定微信' : '进入私密会所') }}
+            {{
+              authSubmitting
+                ? '正在处理中...'
+                : loginMethod === 'RESET_PWD'
+                ? '验证短信并重设 6 位密码'
+                : pendingWxBindToken
+                ? '登录并绑定微信'
+                : '进入私密会所'
+            }}
           </button>
 
           <button
-            v-if="!pendingWxBindToken && gatewayPublicStatus.wechatMp?.enabled !== false"
+            v-if="loginMethod !== 'RESET_PWD' && !pendingWxBindToken && gatewayPublicStatus.wechatMp?.enabled !== false"
             type="button"
             class="btn-ghost"
             style="width: 100%; margin-top: 10px; padding: 10px; font-size: 13px"
@@ -576,6 +663,7 @@ const clubSettings = ref<any>({
 });
 const activeCampaigns = ref<any[]>([]);
 const publicProducts = ref<any[]>([]);
+const publicCategories = ref<any[]>([]);
 const publicVenues = ref<any[]>([]);
 
 // 登录 / 注册弹窗状态
@@ -589,13 +677,18 @@ const pendingWxBindToken = ref('');
 const pendingWxOpenIdMasked = ref('');
 const inviterInfo = ref<any>(null);
 const gatewayPublicStatus = ref<any>({});
-const loginMethod = ref<'PASSWORD' | 'SMS'>('PASSWORD');
+const loginMethod = ref<'PASSWORD' | 'SMS' | 'RESET_PWD'>('PASSWORD');
 const smsCooldown = ref(0);
 let smsCooldownTimer: any = null;
 const loginForm = ref({
   phone: '',
   payPassword: '',
   smsCode: '',
+});
+const resetPwdForm = ref({
+  code: '',
+  newPassword: '',
+  confirmPassword: '',
 });
 const registerForm = ref({
   name: '',
@@ -680,13 +773,13 @@ async function loadMemberOverview() {
   }
 }
 
-async function sendLoginSmsCode() {
+async function sendLoginSmsCode(purpose: 'SMS_LOGIN_CODE' | 'SMS_RESET_PWD' = 'SMS_LOGIN_CODE') {
   const phone = loginForm.value.phone.trim();
   if (!/^1\d{10}$/.test(phone)) {
     return alert('请先输入注册的11位手机号');
   }
   try {
-    const res = await clientApi.sendSmsCode({ phone, purpose: 'SMS_LOGIN_CODE' });
+    const res = await clientApi.sendSmsCode({ phone, purpose });
     smsCooldown.value = 60;
     if (smsCooldownTimer) clearInterval(smsCooldownTimer);
     smsCooldownTimer = setInterval(() => {
@@ -694,7 +787,11 @@ async function sendLoginSmsCode() {
       if (smsCooldown.value <= 0) clearInterval(smsCooldownTimer);
     }, 1000);
     if (res.simulatedCode) {
-      loginForm.value.smsCode = res.simulatedCode;
+      if (purpose === 'SMS_RESET_PWD') {
+        resetPwdForm.value.code = res.simulatedCode;
+      } else {
+        loginForm.value.smsCode = res.simulatedCode;
+      }
       alert(`模拟模式验证码已下发（已自动填入）：${res.simulatedCode}`);
     } else {
       alert(res.message || '短信验证码已发送');
@@ -705,6 +802,39 @@ async function sendLoginSmsCode() {
 }
 
 async function submitLogin() {
+  if (loginMethod.value === 'RESET_PWD') {
+    const phone = loginForm.value.phone.trim();
+    if (!/^1\d{10}$/.test(phone)) {
+      return alert('请输入注册的11位手机号码');
+    }
+    if (!/^\d{6}$/.test(resetPwdForm.value.code.trim())) {
+      return alert('请输入6位短信验证码');
+    }
+    if (!/^\d{6}$/.test(resetPwdForm.value.newPassword.trim())) {
+      return alert('新安全密码必须为6位纯数字');
+    }
+    if (resetPwdForm.value.newPassword !== resetPwdForm.value.confirmPassword) {
+      return alert('两次输入的新密码不一致');
+    }
+    authSubmitting.value = true;
+    try {
+      await clientApi.resetPayPassword({
+        phone,
+        code: resetPwdForm.value.code.trim(),
+        newPassword: resetPwdForm.value.newPassword.trim(),
+      });
+      alert('6位安全密码重设成功！请使用新密码登录会所');
+      resetPwdForm.value = { code: '', newPassword: '', confirmPassword: '' };
+      loginForm.value.payPassword = '';
+      loginMethod.value = 'PASSWORD';
+    } catch (err: any) {
+      alert(err.message);
+    } finally {
+      authSubmitting.value = false;
+    }
+    return;
+  }
+
   if (loginMethod.value === 'SMS') {
     if (!/^1\d{10}$/.test(loginForm.value.phone.trim())) {
       return alert('请输入11位手机号码');
@@ -1041,10 +1171,11 @@ function getTomorrowDateStr(): string {
 
 async function loadPublicSettingsAndCampaigns() {
   try {
-    const [settings, campaigns, products, avail, gwStatus] = await Promise.all([
+    const [settings, campaigns, products, categories, avail, gwStatus] = await Promise.all([
       clientApi.getClubSettings(),
       clientApi.getCampaigns(),
       clientApi.getProducts().catch(() => []),
+      clientApi.getProductCategories().catch(() => []),
       clientApi.getAvailability(getTomorrowDateStr()).catch(() => null),
       clientApi.getGatewayPublicStatus().catch(() => null),
     ]);
@@ -1060,6 +1191,7 @@ async function loadPublicSettingsAndCampaigns() {
     }
     activeCampaigns.value = campaigns || [];
     publicProducts.value = products || [];
+    publicCategories.value = categories || [];
     if (avail) {
       publicVenues.value = avail.venues || avail.allVenues || [];
     }

@@ -117,7 +117,41 @@ export async function ensureSystemBootstrap(): Promise<void> {
     ]);
   }
 
-  // 6. 基础商品与服务目录（仅在商品表为空时初始化）
+  // 6. 商品与服务品类表初始化及历史品类平滑补齐
+  const catCnt = (await db.get<{ cnt: number }>('SELECT COUNT(*) as cnt FROM product_categories'))?.cnt || 0;
+  if (catCnt === 0) {
+    const defaultCats = [
+      ['TEA', '古树茗茶', '名茶', 'PHYSICAL', 1, 10, 1, '古树普洱、正岩乌龙、老白茶等名茶库藏'],
+      ['WINE', '传世佳酿', '佳酿', 'PHYSICAL', 1, 20, 1, '酱香白酒、单一麦芽威士忌与列级名庄佳酿'],
+      ['CIGAR', '古巴雪茄', '雪茄', 'PHYSICAL', 1, 30, 1, '恒温保湿雪茄柜养护名品雪茄'],
+      ['GIFT', '积分雅礼', '雅礼', 'PHYSICAL', 1, 40, 1, '积分商城专属兑换及会所定制礼盒'],
+      ['DINING', '定制私宴', '餐饮', 'SERVICE', 0, 50, 1, '主厨定制私房雅宴与席位套餐'],
+      ['TEAROOM', '茶室雅叙', '茶室', 'SERVICE', 0, 60, 1, '私密功夫茶室包场与侍茶服务'],
+      ['MAHJONG', '棋牌茗局', '棋牌', 'SERVICE', 0, 70, 1, '独立棋牌雅室及半日/全日局费'],
+    ];
+    for (const c of defaultCats) {
+      await db.run(
+        `INSERT IGNORE INTO product_categories (code, name, short_name, category_type, show_in_home, sort_order, is_system, is_active, description)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+        c
+      );
+    }
+  }
+
+  // 自动回填历史商品中出现过但尚未建档的品类编码
+  const existingProdCats = await db.all<{ category: string }>('SELECT DISTINCT category FROM products');
+  for (const row of existingProdCats) {
+    const code = String(row.category || '').trim().toUpperCase();
+    if (!code) continue;
+    const isSvc = ['DINING', 'MAHJONG', 'TEAROOM', 'SERVICE'].includes(code);
+    await db.run(
+      `INSERT IGNORE INTO product_categories (code, name, short_name, category_type, show_in_home, sort_order, is_system, is_active, description)
+       VALUES (?, ?, ?, ?, ?, 99, 0, 1, '历史商品自动归档品类')`,
+      [code, code, code.slice(0, 8), isSvc ? 'SERVICE' : 'PHYSICAL', isSvc ? 0 : 1]
+    );
+  }
+
+  // 6B. 基础商品与服务目录（仅在商品表为空时初始化）
   const prodCnt = (await db.get<{ cnt: number }>('SELECT COUNT(*) as cnt FROM products'))?.cnt || 0;
   if (prodCnt === 0) {
     const insertProdSql = `
@@ -251,6 +285,7 @@ export async function seedDatabase(forceReset = false): Promise<void> {
       'booking_waitlists',
       'bookings',
       'products',
+      'product_categories',
       'venues',
       'referral_configs',
       'points_logs',

@@ -88,7 +88,12 @@ export const api = {
   markAllNotificationsRead: (): Promise<any> => http.post('/bookings/notifications/read-all') as any,
   getSmsLogs: (): Promise<any[]> => http.get('/bookings/sms-logs') as any,
 
-  // POS & 商品 & 手机移动收银
+  // POS & 商品 & 品类 & 手机移动收银
+  getProductCategories: (includeInactive = false): Promise<any[]> =>
+    http.get('/pos/categories', { params: { includeInactive: includeInactive ? '1' : undefined } }) as any,
+  createProductCategory: (data: any): Promise<any> => http.post('/pos/categories', data) as any,
+  updateProductCategory: (id: number, data: any): Promise<any> => http.put(`/pos/categories/${id}`, data) as any,
+  deleteProductCategory: (id: number): Promise<any> => http.delete(`/pos/categories/${id}`) as any,
   getPointsRule: (category = 'ALL'): Promise<any> =>
     http.get('/pos/points-rule', { params: { category } }) as any,
   getProducts: (category?: string, includeInactive = false): Promise<any[]> =>

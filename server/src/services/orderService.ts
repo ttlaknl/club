@@ -14,6 +14,17 @@ export function isServiceCategory(category?: string): boolean {
   return SERVICE_CATEGORIES.has(String(category || '').toUpperCase());
 }
 
+async function resolveIsServiceCategory(category?: string): Promise<boolean> {
+  const clean = String(category || '').trim().toUpperCase();
+  if (!clean) return false;
+  if (SERVICE_CATEGORIES.has(clean)) return true;
+  const row = await db.get<{ category_type: string }>(
+    'SELECT category_type FROM product_categories WHERE code = ? LIMIT 1',
+    [clean]
+  );
+  return row?.category_type === 'SERVICE';
+}
+
 export interface OrderCartItem {
   productId?: number;
   serviceCategory?: 'DINING' | 'TEAROOM' | 'MAHJONG' | 'SERVICE';
@@ -596,7 +607,7 @@ export async function previewOrderCalculation(
     const effectiveCategory = String(
       item.serviceCategory && isServiceCategory(item.serviceCategory) ? item.serviceCategory : product.category
     ).toUpperCase();
-    const isSvc = isServiceCategory(effectiveCategory);
+    const isSvc = await resolveIsServiceCategory(effectiveCategory);
     const displayName = String(item.customName || '').trim() || product.name;
     const unitPrice =
       isSvc && item.customPrice !== undefined && item.customPrice !== null
@@ -1096,7 +1107,7 @@ export async function refundOrder(orderId: number, operatorName: string, reason 
     // 5. 回补订单商品库存并写入库存流水（餐饮/茶室/棋牌等服务项不扣减实物库藏）
     const orderItems = await db.all<any>('SELECT * FROM order_items WHERE order_id = ?', [orderId]);
     for (const oi of orderItems) {
-      if (isServiceCategory(oi.category)) continue;
+      if (await resolveIsServiceCategory(oi.category)) continue;
       const prodRow = await db.get<any>('SELECT id, name, stock_qty, cost_price FROM products WHERE id = ? FOR UPDATE', [
         oi.product_id,
       ]);

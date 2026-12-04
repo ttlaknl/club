@@ -770,11 +770,20 @@
 
       <div class="lacquer-card">
         <div class="section-header">
-          <span class="section-title-cn">修改6位消费支付密码</span>
+          <span class="section-title-cn">修改 / 找回 6位消费支付密码</span>
           <span class="section-sub-en">PAYMENT PASSWORD</span>
         </div>
 
-        <form @submit.prevent="changePayPwd">
+        <div class="segmented-bar" style="grid-template-columns: 1fr 1fr; margin-bottom: 14px">
+          <div class="segment-item" :class="{ active: pwdMode === 'OLD_PWD' }" @click="pwdMode = 'OLD_PWD'">
+            按原密码修改
+          </div>
+          <div class="segment-item" :class="{ active: pwdMode === 'SMS_RESET' }" @click="pwdMode = 'SMS_RESET'">
+            忘记原密码 · 短信重设
+          </div>
+        </div>
+
+        <form v-if="pwdMode === 'OLD_PWD'" @submit.prevent="changePayPwd">
           <div style="margin-bottom: 10px">
             <span class="field-label">当前 6 位支付密码</span>
             <input
@@ -814,6 +823,63 @@
 
           <button type="submit" class="btn-brass" style="width: 100%; padding: 12px">
             确认更新支付密码
+          </button>
+        </form>
+
+        <form v-else @submit.prevent="resetPayPwdBySms">
+          <div style="font-size: 12px; color: var(--ink-secondary); margin-bottom: 10px">
+            将向您的预留手机 <strong style="color: var(--brass-light)">{{ member.maskedPhone }}</strong> 发送一次性安全验证码，核验后可直接重设 6 位密码并解除错误锁定。
+          </div>
+
+          <div style="margin-bottom: 10px">
+            <span class="field-label">6位短信验证码</span>
+            <div style="display: flex; gap: 8px">
+              <input
+                v-model="smsResetForm.code"
+                maxlength="6"
+                class="field-input"
+                style="flex: 1; letter-spacing: 4px; font-family: var(--font-num)"
+                placeholder="输入6位短信验证码"
+              />
+              <button
+                type="button"
+                class="btn-ghost"
+                style="white-space: nowrap; padding: 0 12px; font-size: 12px"
+                :disabled="smsResetCooldown > 0"
+                @click="sendResetSmsForProfile"
+              >
+                {{ smsResetCooldown > 0 ? `${smsResetCooldown}s 后重发` : '获取验证码' }}
+              </button>
+            </div>
+          </div>
+
+          <div class="form-two-col" style="margin-bottom: 14px">
+            <div>
+              <span class="field-label">新 6 位支付密码</span>
+              <input
+                v-model="smsResetForm.newPassword"
+                type="password"
+                maxlength="6"
+                autocomplete="new-password"
+                class="field-input"
+                placeholder="设置新6位数字密码"
+              />
+            </div>
+            <div>
+              <span class="field-label">确认新支付密码</span>
+              <input
+                v-model="smsResetForm.confirmPassword"
+                type="password"
+                maxlength="6"
+                autocomplete="new-password"
+                class="field-input"
+                placeholder="再次输入新密码"
+              />
+            </div>
+          </div>
+
+          <button type="submit" class="btn-brass" style="width: 100%; padding: 12px">
+            验证短信并重设 6 位密码
           </button>
         </form>
       </div>
@@ -1109,6 +1175,63 @@ async function changePayPwd() {
     });
     notify('6位消费支付密码已更新');
     pwdForm.value = { oldPassword: '', newPassword: '', confirmPassword: '' };
+  } catch (e: any) {
+    notify(e.message);
+  }
+}
+
+const pwdMode = ref<'OLD_PWD' | 'SMS_RESET'>('OLD_PWD');
+const smsResetCooldown = ref(0);
+let smsResetTimer: any = null;
+const smsResetForm = ref({ code: '', newPassword: '', confirmPassword: '' });
+
+async function sendResetSmsForProfile() {
+  if (!props.member?.id) return;
+  try {
+    const res = await clientApi.sendSmsCode({
+      memberId: props.member.id,
+      purpose: 'SMS_RESET_PWD',
+    });
+    smsResetCooldown.value = 60;
+    if (smsResetTimer) clearInterval(smsResetTimer);
+    smsResetTimer = setInterval(() => {
+      smsResetCooldown.value -= 1;
+      if (smsResetCooldown.value <= 0) clearInterval(smsResetTimer);
+    }, 1000);
+    if (res.simulatedCode) {
+      smsResetForm.value.code = res.simulatedCode;
+      notify(`模拟模式验证码已下发（已自动填入）：${res.simulatedCode}`);
+    } else {
+      notify(res.message || '短信验证码已发送至预留手机');
+    }
+  } catch (e: any) {
+    notify(e.message);
+  }
+}
+
+async function resetPayPwdBySms() {
+  if (!props.member?.id) return;
+  if (!/^\d{6}$/.test(smsResetForm.value.code.trim())) {
+    notify('请输入6位短信验证码');
+    return;
+  }
+  if (!/^\d{6}$/.test(smsResetForm.value.newPassword)) {
+    notify('新支付密码须为6位纯数字');
+    return;
+  }
+  if (smsResetForm.value.newPassword !== smsResetForm.value.confirmPassword) {
+    notify('两次输入的新支付密码不一致');
+    return;
+  }
+  try {
+    await clientApi.resetPayPasswordBySms(props.member.id, {
+      code: smsResetForm.value.code.trim(),
+      newPassword: smsResetForm.value.newPassword,
+    });
+    notify('6位消费支付密码已通过短信核验重设');
+    smsResetForm.value = { code: '', newPassword: '', confirmPassword: '' };
+    pwdMode.value = 'OLD_PWD';
+    emit('refresh');
   } catch (e: any) {
     notify(e.message);
   }

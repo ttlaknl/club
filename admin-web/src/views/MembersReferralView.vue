@@ -27,7 +27,13 @@
               </span>
             </template>
           </el-table-column>
-          <el-table-column prop="level" label="会籍等级" width="85" />
+          <el-table-column label="会籍等级" width="115">
+            <template #default="{ row }">
+              <div>{{ row.level }}</div>
+              <el-tag v-if="row.status === 'FROZEN'" size="small" type="danger" style="margin-top: 2px">已冻结</el-tag>
+              <el-tag v-else-if="row.payPwdFailCount >= 5" size="small" type="warning" style="margin-top: 2px">密码已锁</el-tag>
+            </template>
+          </el-table-column>
           <el-table-column label="一级引荐人" width="150">
             <template #default="{ row }">
               <div style="display: flex; align-items: center; gap: 6px">
@@ -59,10 +65,11 @@
               <span v-else style="color: #999">未授信</span>
             </template>
           </el-table-column>
-          <el-table-column label="执事操作" width="265" fixed="right">
+          <el-table-column label="执事操作" width="320" fixed="right">
             <template #default="{ row }">
               <el-button type="primary" link size="small" @click="openRecharge(row)">案头储值</el-button>
               <el-button type="warning" link size="small" @click="copyMemberInviteLink(row)">复制引荐链接</el-button>
+              <el-button type="info" link size="small" @click="openResetPwd(row)">重置密码</el-button>
               <el-button v-if="row.creditUsed > 0" type="success" link size="small" @click="handleSettleCredit(row)">
                 月结清账
               </el-button>
@@ -262,6 +269,46 @@
         <el-button type="danger" @click="submitDecrypt">核验口令并调阅</el-button>
       </template>
     </el-dialog>
+
+    <!-- 后台人工核验后重置贵宾 6 位安全密码弹窗 -->
+    <el-dialog v-model="resetPwdDialog" title="重置贵宾 6 位安全密码与解锁" width="440px">
+      <div class="dietary-alert-box" style="margin-bottom: 14px">
+        <div class="dietary-alert-title">
+          <span>安全审计与身份核验提醒</span>
+          <span class="seal-pill">审计留痕</span>
+        </div>
+        <div style="font-size: 12px; margin-top: 4px">
+          请在现场或电话核实贵宾本人身份后再操作。重置后将同步清零输错锁定次数，并解除冻结保护状态。
+        </div>
+      </div>
+      <el-form label-width="115px" @submit.prevent="submitResetPwd">
+        <el-form-item label="目标贵宾">
+          {{ currentMember?.name }}（{{ currentMember?.memberNo }}）
+        </el-form-item>
+        <el-form-item label="当前密码状态">
+          <el-tag v-if="currentMember?.status === 'FROZEN'" type="danger" size="small">冻结保护中</el-tag>
+          <el-tag v-else-if="(currentMember?.payPwdFailCount || 0) >= 5" type="warning" size="small">
+            连续输错 {{ currentMember?.payPwdFailCount }} 次已锁定
+          </el-tag>
+          <el-tag v-else type="success" size="small">
+            正常（累计错 {{ currentMember?.payPwdFailCount || 0 }} 次）
+          </el-tag>
+        </el-form-item>
+        <el-form-item label="新 6 位安全密码">
+          <el-input
+            v-model="resetPwdForm.newPayPassword"
+            type="password"
+            maxlength="6"
+            show-password
+            placeholder="请输入6位纯数字新密码（如 123456）"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="resetPwdDialog = false">取消</el-button>
+        <el-button type="primary" :loading="resetPwdSubmitting" @click="submitResetPwd">确认重置并解锁</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -270,7 +317,7 @@ import { onMounted, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api } from '../api';
 
-defineProps<{ currentStaff?: any }>();
+const props = defineProps<{ currentStaff?: any }>();
 
 const activeTab = ref('members');
 const searchQ = ref('');
@@ -294,6 +341,10 @@ const newMemberForm = ref({ name: '', phone: '', payPassword: '', referrerId: un
 const decryptDialog = ref(false);
 const decryptForm = ref({ pwd: '', reason: '' });
 const decryptedRealPhone = ref('');
+
+const resetPwdDialog = ref(false);
+const resetPwdSubmitting = ref(false);
+const resetPwdForm = ref({ newPayPassword: '' });
 
 async function loadMembers() {
   members.value = (await api.getMembers(searchQ.value)) as any;
@@ -396,6 +447,35 @@ function openDecryptPhone(row: any) {
   decryptForm.value.pwd = '';
   decryptForm.value.reason = '';
   decryptDialog.value = true;
+}
+
+function openResetPwd(row: any) {
+  currentMember.value = row;
+  resetPwdForm.value.newPayPassword = '';
+  resetPwdDialog.value = true;
+}
+
+async function submitResetPwd() {
+  const pwd = String(resetPwdForm.value.newPayPassword || '').trim();
+  if (!/^\d{6}$/.test(pwd)) {
+    ElMessage.warning('请输入6位纯数字新密码');
+    return;
+  }
+  resetPwdSubmitting.value = true;
+  try {
+    await api.resetPayPassword(currentMember.value.id, {
+      newPayPassword: pwd,
+      operatorName: props.currentStaff?.name || '后台执事',
+    });
+    ElMessage.success(`已为「${currentMember.value.name}」重置6位安全密码并解除锁定`);
+    resetPwdDialog.value = false;
+    resetPwdForm.value.newPayPassword = '';
+    await loadAll();
+  } catch (e: any) {
+    ElMessage.error(e.message);
+  } finally {
+    resetPwdSubmitting.value = false;
+  }
 }
 
 async function submitDecrypt() {

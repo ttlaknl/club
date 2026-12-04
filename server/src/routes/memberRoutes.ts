@@ -8,6 +8,7 @@ import {
   hashPayPassword,
   signAuthToken,
   signWxBindToken,
+  verifyAuthToken,
   verifyPayPassword,
   verifyWxBindToken,
 } from '../utils/security';
@@ -203,7 +204,12 @@ memberRouter.post(
   asyncRoute(async (req, res) => {
     try {
       const { memberId, phone, purpose } = req.body;
-      const resolvedPurpose = purpose === 'SMS_LOGIN_CODE' ? 'SMS_LOGIN_CODE' : 'SMS_VERIFY_CODE';
+      const resolvedPurpose =
+        purpose === 'SMS_LOGIN_CODE'
+          ? 'SMS_LOGIN_CODE'
+          : purpose === 'SMS_RESET_PWD'
+          ? 'SMS_RESET_PWD'
+          : 'SMS_VERIFY_CODE';
 
       if (resolvedPurpose === 'SMS_LOGIN_CODE') {
         const policy = await getGatewayRuntimeConfig('AUTH_LOGIN_POLICY');
@@ -213,12 +219,29 @@ memberRouter.post(
       }
 
       let member: any;
-      if (memberId) {
-        member = await db.get('SELECT * FROM members WHERE id = ?', [memberId]);
-      } else if (phone && isValidPhone(phone)) {
+      if (phone && isValidPhone(phone)) {
         member = await db.get('SELECT * FROM members WHERE phone_hash = ?', [hashRealPhone(phone)]);
+      } else if (memberId) {
+        const authHeader = String(req.headers.authorization || '');
+        if (!authHeader.startsWith('Bearer ')) {
+          return res.status(401).json({ error: '请先登录或输入11位注册手机号' });
+        }
+        let caller: any;
+        try {
+          caller = verifyAuthToken(authHeader.slice(7).trim());
+        } catch {
+          return res.status(401).json({ error: '登录凭证已失效，请重新登录' });
+        }
+        const isStaff = caller?.role === 'STAFF' || caller?.role === 'SUPER_ADMIN';
+        if (!isStaff && !(caller?.role === 'MEMBER' && Number(caller.id) === Number(memberId))) {
+          return res.status(403).json({ error: '无权向他人档案下发短信验证码' });
+        }
+        member = await db.get('SELECT * FROM members WHERE id = ?', [Number(memberId)]);
       }
       if (!member) return res.status(404).json({ error: '未找到匹配的会员档案' });
+      if (resolvedPurpose === 'SMS_RESET_PWD' && member.status === 'FROZEN') {
+        return res.status(403).json({ error: '该会籍当前处于冻结保护状态，请联系会所管家核验解冻' });
+      }
 
       const targetKey = `MEMBER:${member.id}`;
       const recent = await db.get<any>(
@@ -811,8 +834,80 @@ memberRouter.get(
   })
 );
 
+async function resetMemberPayPasswordWithSms(
+  member: any,
+  cleanCode: string,
+  newPassword: string,
+  operatorRole: string
+) {
+  if (!member) {
+    throw new Error('未找到匹配的会员档案');
+  }
+  if (member.status === 'FROZEN') {
+    throw new Error('该会籍当前处于冻结保护状态，请联系会所管家核验解冻');
+  }
+  if (!/^\d{6}$/.test(cleanCode)) {
+    throw new Error('请输入6位短信验证码');
+  }
+  const nextPwd = hashPayPassword(String(newPassword || '').trim());
+
+  const targetKey = `MEMBER:${member.id}`;
+  const record = await db.get<any>(
+    `SELECT * FROM sms_verify_codes
+     WHERE target_key = ? AND purpose = 'SMS_RESET_PWD' AND is_used = 0 AND expire_at >= NOW()
+     ORDER BY id DESC LIMIT 1`,
+    [targetKey]
+  );
+  if (!record || record.code !== cleanCode) {
+    throw new Error('短信验证码不正确或已过期');
+  }
+
+  const consumeRes = await db.run(
+    'UPDATE sms_verify_codes SET is_used = 1 WHERE id = ? AND is_used = 0',
+    [record.id]
+  );
+  if (consumeRes.changes !== 1) {
+    throw new Error('短信验证码已失效，请重新获取');
+  }
+
+  await db.run(
+    'UPDATE members SET pay_password_hash = ?, pay_password_salt = ?, pay_pwd_fail_count = 0 WHERE id = ?',
+    [nextPwd.hash, nextPwd.salt, member.id]
+  );
+  await db.run(
+    `INSERT INTO security_audit_logs (operator_name, operator_role, action_type, target_member_id, reason)
+     VALUES (?, ?, 'RESET_PAY_PWD', ?, '会员自助短信验证重设6位安全密码')`,
+    [member.name || '会员本人', operatorRole, member.id]
+  );
+}
+
 /**
- * 会员个人中心修改6位独立支付密码
+ * 会员忘记密码：凭注册手机号 + 短信验证码重设6位安全密码并解除密码错误锁定
+ */
+memberRouter.post(
+  '/reset-pay-password',
+  asyncRoute(async (req, res) => {
+    try {
+      const { phone, code, newPassword } = req.body || {};
+      const cleanPhone = String(phone || '').trim();
+      const cleanCode = String(code || '').trim();
+      if (!isValidPhone(cleanPhone)) {
+        return res.status(400).json({ error: '请输入合法的11位手机号' });
+      }
+      const member = await db.get<any>('SELECT * FROM members WHERE phone_hash = ?', [hashRealPhone(cleanPhone)]);
+      if (!member) {
+        return res.status(404).json({ error: '该手机号尚未开立会籍' });
+      }
+      await resetMemberPayPasswordWithSms(member, cleanCode, String(newPassword || ''), 'MEMBER');
+      res.json({ success: true, message: '6位安全密码已重设，请使用新密码登录与核验' });
+    } catch (err: any) {
+      res.status(400).json({ error: err.message });
+    }
+  })
+);
+
+/**
+ * 会员个人中心：修改6位独立支付密码（验证原密码）
  */
 memberRouter.put(
   '/:id/pay-password',
@@ -833,6 +928,32 @@ memberRouter.put(
         [nextPwd.hash, nextPwd.salt, memberId]
       );
       res.json({ success: true, message: '6位独立安全支付密码已更新' });
+    } catch (err: any) {
+      res.status(400).json({ error: err.message });
+    }
+  })
+);
+
+/**
+ * 已登录会员忘记原密码：凭短信验证码重设6位支付密码
+ */
+memberRouter.post(
+  '/:id/reset-pay-password-by-sms',
+  requireMemberSelfOrStaff,
+  asyncRoute(async (req, res) => {
+    try {
+      const memberId = Number(req.params.id);
+      const { code, newPassword } = req.body || {};
+      const member = await db.get<any>('SELECT * FROM members WHERE id = ?', [memberId]);
+      if (!member) return res.status(404).json({ error: '会员不存在' });
+
+      await resetMemberPayPasswordWithSms(
+        member,
+        String(code || '').trim(),
+        String(newPassword || ''),
+        req.authUser?.role || 'MEMBER'
+      );
+      res.json({ success: true, message: '6位独立安全支付密码已通过短信核验重设' });
     } catch (err: any) {
       res.status(400).json({ error: err.message });
     }
@@ -1246,6 +1367,8 @@ export function sanitizeMemberForClient(m: any) {
     dietaryPreferences: JSON.parse(m.dietary_preferences || '{"tags":[],"notes":""}'),
     tags: JSON.parse(m.tags || '[]'),
     referrerId: m.referrer_id,
+    status: m.status || 'ACTIVE',
+    payPwdFailCount: Number(m.pay_pwd_fail_count || 0),
     wxBound: Boolean(m.wx_openid),
     wxOpenidMasked: maskOpenId(m.wx_openid),
     createdAt: m.created_at,
