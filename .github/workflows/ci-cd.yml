@@ -93,6 +93,12 @@ jobs:
             echo "ready=true" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Checkout repository for bundle transfer
+        if: steps.check_secret.outputs.ready == 'true'
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
       - name: Deploy via SSH to Target Host
         if: steps.check_secret.outputs.ready == 'true'
         env:
@@ -103,7 +109,6 @@ jobs:
           DEPLOY_MODE: ${{ github.event.inputs.deploy_mode || vars.DEPLOY_MODE || 'docker' }}
           DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/www/wwwroot/clubharmony' }}
           SERVER_RESTART_CMD: ${{ vars.SERVER_RESTART_CMD || '' }}
-          REPO_URL: https://github.com/${{ github.repository }}.git
           BRANCH_NAME: ${{ github.ref_name }}
         run: |
           mkdir -p ~/.ssh
@@ -111,23 +116,26 @@ jobs:
           chmod 600 ~/.ssh/deploy_key
           ssh-keyscan -p "$PROD_PORT" -H "$PROD_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
 
-          ssh -i ~/.ssh/deploy_key -p "$PROD_PORT" -o StrictHostKeyChecking=accept-new "${PROD_USER}@${PROD_HOST}" \
-            "DEPLOY_MODE='$DEPLOY_MODE' DEPLOY_PATH='$DEPLOY_PATH' REPO_URL='$REPO_URL' BRANCH_NAME='$BRANCH_NAME' SERVER_RESTART_CMD='$SERVER_RESTART_CMD' bash -s" << 'EOF'
+          echo ">>> 在 GitHub Runner 打包源码 bundle 并经 SSH 直传服务器（避免服务器直连 GitHub 出现 TLS 断连）"
+          git bundle create /tmp/clubharmony-repo.bundle HEAD
+          scp -C -i ~/.ssh/deploy_key -P "$PROD_PORT" -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=15 \
+            /tmp/clubharmony-repo.bundle "${PROD_USER}@${PROD_HOST}:/tmp/clubharmony-repo.bundle"
+
+          ssh -i ~/.ssh/deploy_key -p "$PROD_PORT" -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=15 "${PROD_USER}@${PROD_HOST}" \
+            "DEPLOY_MODE='$DEPLOY_MODE' DEPLOY_PATH='$DEPLOY_PATH' BRANCH_NAME='$BRANCH_NAME' SERVER_RESTART_CMD='$SERVER_RESTART_CMD' bash -s" << 'EOF'
           set -euo pipefail
 
-          echo ">>> [1/5] 安全同步源码 ($BRANCH_NAME -> $DEPLOY_PATH，保留 .env / override / backups)"
+          echo ">>> [1/5] 从离线 bundle 安全同步源码 ($BRANCH_NAME -> $DEPLOY_PATH，保留 .env / override / backups)"
           mkdir -p "$DEPLOY_PATH"
           cd "$DEPLOY_PATH"
           git config --global --add safe.directory "$DEPLOY_PATH" || true
           if [ ! -d "$DEPLOY_PATH/.git" ]; then
             git init -b "$BRANCH_NAME"
-            git remote add origin "$REPO_URL"
-          else
-            git remote set-url origin "$REPO_URL" || true
           fi
-          git fetch --depth=1 origin "$BRANCH_NAME"
-          git checkout -f -B "$BRANCH_NAME" "origin/$BRANCH_NAME"
-          git reset --hard "origin/$BRANCH_NAME"
+          git fetch /tmp/clubharmony-repo.bundle HEAD
+          git checkout -f -B "$BRANCH_NAME" FETCH_HEAD
+          git reset --hard FETCH_HEAD
+          rm -f /tmp/clubharmony-repo.bundle
 
           if [ "$DEPLOY_MODE" = "docker" ]; then
             echo ">>> [2/5] 保留并热备份生产库 (绝不重置/清空 MySQL 数据卷)"
